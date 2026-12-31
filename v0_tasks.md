@@ -93,12 +93,12 @@ not in the DESIGN.md list (`jiff` or `chrono`).
 
 ## 6. Disconnects
 
-- [ ] One cleanup path for every exit (clean close, error, timeout, slow client): remove the session, then broadcast `UserLeft` exactly once
-- [ ] Client: Ctrl-C and Ctrl-D close the connection and flush the close with `endpoint.wait_idle()`
-- [ ] Client: exit promptly on Ctrl-C (tokio's stdin read blocks a thread and can hang runtime shutdown)
-- [ ] Client: print a message and exit when the server goes away
-- [ ] Server: Ctrl-C closes all connections and exits
-- [ ] Integration tests: clean leave, abrupt drop, and the server still accepting clients afterwards
+- [x] One cleanup path for every exit (clean close, error, timeout, slow client): remove the session, then broadcast `UserLeft` exactly once
+- [x] Client: Ctrl-C and Ctrl-D close the connection and flush the close with `endpoint.wait_idle()`
+- [x] Client: exit promptly on Ctrl-C (tokio's stdin read blocks a thread and can hang runtime shutdown)
+- [x] Client: print a message and exit when the server goes away
+- [x] Server: Ctrl-C closes all connections and exits
+- [x] Integration tests: clean leave, abrupt drop, and the server still accepting clients afterwards
 
 **Done when:** SIGKILL on a client produces `UserLeft` for others within the idle timeout.
 

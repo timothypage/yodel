@@ -70,8 +70,12 @@ impl ServerState {
         }
     }
 
+    /// Unregisters a user and tells everyone else. Each session calls this
+    /// exactly once, however it ended, so others hear about it exactly once.
+    /// The user may already be gone, if `broadcast` removed them.
     pub fn leave(&mut self, user_id: u64) {
         self.sessions.remove(&user_id);
+        self.broadcast(&ServerMsg::UserLeft { user_id });
     }
 
     /// Sends chat to everyone, including the author. The timestamp is taken

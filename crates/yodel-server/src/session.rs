@@ -21,7 +21,7 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to wait for a client to acknowledge a `Rejected` before closing.
 const REJECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// QUIC application close codes. See also `CLOSE_TOO_SLOW` in `state`.
+/// QUIC application close codes. `state` and the crate root define others.
 const CLOSE_NORMAL: VarInt = VarInt::from_u32(0);
 const CLOSE_REJECTED: VarInt = VarInt::from_u32(1);
 const CLOSE_PROTOCOL_ERROR: VarInt = VarInt::from_u32(2);

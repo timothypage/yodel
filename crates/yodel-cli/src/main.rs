@@ -7,7 +7,7 @@ use std::{io::ErrorKind, time::Duration};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use jiff::tz::TimeZone;
-use quinn::{RecvStream, SendStream};
+use quinn::{Connection, ConnectionError, RecvStream, SendStream};
 use tokio::{sync::mpsc, time::timeout};
 use yodel_proto::{ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, User, read_msg, write_msg};
 
@@ -16,6 +16,12 @@ use screen::{Screen, sanitize};
 
 /// How long to wait for the server to answer `Hello`.
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long to wait, after the last input, for the server to read it all.
+const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long to wait for a close to be sent or received.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Terminal client for Yodel.
 #[derive(Parser)]
@@ -33,7 +39,7 @@ struct Args {
 async fn main() -> Result<()> {
     let args = Args::parse();
 
-    let (_endpoint, connection) = net::connect(&args.server).await?;
+    let (endpoint, connection) = net::connect(&args.server).await?;
     let (mut send, mut recv) = connection.open_bi().await?;
     let (user_id, users) = timeout(WELCOME_TIMEOUT, say_hello(&mut send, &mut recv, args.nick))
         .await
@@ -41,14 +47,56 @@ async fn main() -> Result<()> {
     let mut screen = Screen::new(TimeZone::system());
     println!("{}", screen.welcome(user_id, &users));
 
-    tokio::spawn(send_lines(send, read_stdin()));
-    while let Some(msg) = read_msg(&mut recv).await.context("disconnected")? {
-        if let Some(line) = screen.render(msg) {
-            println!("{line}");
+    // Three ways to end: the server goes away, Ctrl-C, or end of input (Ctrl-D).
+    let result = tokio::select! {
+        result = print_messages(&mut recv, &mut screen, &connection) => result,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+        () = async {
+            send_lines(send, read_stdin()).await;
+            // The server hangs up once it has read everything we sent, which
+            // ends `print_messages`. Closing sooner could lose messages.
+            tokio::time::sleep(QUIT_TIMEOUT).await;
+        } => Ok(()),
+    };
+
+    // Exiting right after `close` would lose the goodbye, and others would see
+    // us linger until the server's idle timeout.
+    connection.close(0u8.into(), b"");
+    let _ = timeout(CLOSE_TIMEOUT, endpoint.wait_idle()).await;
+    result
+}
+
+/// Prints messages until the connection ends. An ordinary goodbye is `Ok`.
+async fn print_messages(
+    recv: &mut RecvStream,
+    screen: &mut Screen,
+    connection: &Connection,
+) -> Result<()> {
+    let ended = loop {
+        match read_msg(recv).await {
+            Ok(Some(msg)) => {
+                if let Some(line) = screen.render(msg) {
+                    println!("{line}");
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(e),
         }
+    };
+
+    // The connection knows best why it ended. The stream can end just before
+    // the connection does, so allow it a moment.
+    match timeout(CLOSE_TIMEOUT, connection.closed()).await {
+        Ok(ConnectionError::ApplicationClosed(close)) if close.reason.is_empty() => Ok(()),
+        Ok(ConnectionError::ApplicationClosed(close)) => {
+            let reason = String::from_utf8_lossy(&close.reason);
+            bail!("disconnected: {}", sanitize(&reason))
+        }
+        Ok(ConnectionError::TimedOut) => bail!("disconnected: lost contact with the server"),
+        Ok(other) => bail!("disconnected: {other}"),
+        // Still connected, so the server sent something we couldn't read.
+        Err(_) => ended,
     }
-    println!("* server closed the connection");
-    Ok(())
 }
 
 /// Reads stdin on a plain thread. Tokio's own stdin would keep the program from
@@ -77,7 +125,8 @@ fn read_stdin() -> mpsc::Receiver<String> {
     rx
 }
 
-/// Sends each input line as chat. Stops quietly if the connection is lost,
+/// Sends each input line as chat, then finishes the stream, which tells the
+/// server we are leaving. Stops quietly if the connection is lost,
 /// because the receiving side reports that.
 async fn send_lines(mut send: SendStream, mut lines: mpsc::Receiver<String>) {
     while let Some(text) = lines.recv().await {
@@ -95,9 +144,7 @@ async fn send_lines(mut send: SendStream, mut lines: mpsc::Receiver<String>) {
             return;
         }
     }
-    // Input ended, but we may still be reading. Dropping `send` would finish
-    // the stream, which the server treats as leaving.
-    std::future::pending::<()>().await;
+    let _ = send.finish();
 }
 
 /// Returns our user ID and everyone present, including us.

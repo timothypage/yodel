@@ -1,9 +1,10 @@
 //! Runs a real server on loopback and talks to it over QUIC.
 
-use std::{net::Ipv4Addr, sync::Arc};
+use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream};
+use tokio::{sync::oneshot, task::JoinHandle};
 use yodel_proto::{
     ALPN, ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, User, read_msg, write_msg,
 };
@@ -13,6 +14,8 @@ use yodel_server::Server;
 struct TestServer {
     addr: std::net::SocketAddr,
     client_endpoint: Endpoint,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<()>,
 }
 
 impl TestServer {
@@ -36,10 +39,15 @@ impl TestServer {
         let mut client_endpoint = Endpoint::client((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
         client_endpoint.set_default_client_config(config);
 
-        tokio::spawn(server.run());
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(server.run(async {
+            let _ = stopped.await;
+        }));
         Self {
             addr,
             client_endpoint,
+            stop,
+            task,
         }
     }
 
@@ -283,6 +291,7 @@ async fn longest_chat_is_delivered_and_longer_drops_only_the_sender() {
     tim.say(&format!("{longest}x")).await;
     assert_closed_by_server(tim.connection.closed().await);
 
+    assert_eq!(nova.next().await, ServerMsg::UserLeft { user_id: 0 });
     nova.say("still here").await;
     assert_eq!(nova.next_chat().await, (1, "still here".to_string()));
 }
@@ -302,16 +311,59 @@ async fn a_client_that_stops_reading_is_dropped() {
 
     // Nova never reads. Her QUIC buffers fill up first, then her queue.
     let text = "x".repeat(MAX_CHAT_BYTES);
+    let mut nova_left = false;
     for _ in 0..1000 {
         tim.say(&text).await;
-        tim.next_chat().await;
-        if nova.connection.close_reason().is_some() {
+        if let ServerMsg::UserLeft { user_id } = tim.next().await {
+            assert_eq!(user_id, 1);
+            nova_left = true;
             break;
         }
     }
-    let reason = nova.connection.close_reason();
-    assert_closed_by_server(reason.expect("nova should have been dropped"));
+    assert!(nova_left, "nova should have been dropped");
+    assert_closed_by_server(nova.connection.closed().await);
 
+    // `next_chat` would panic on a second UserLeft.
     tim.say("still here").await;
-    assert_eq!(tim.next_chat().await.1, "still here");
+    while tim.next_chat().await.1 != "still here" {}
+}
+
+#[tokio::test]
+async fn others_are_told_about_a_leave() {
+    let server = TestServer::start();
+
+    // Closing the connection.
+    let (mut tim, nova) = tim_and_nova(&server).await;
+    nova.connection.close(0u8.into(), b"");
+    assert_eq!(tim.next().await, ServerMsg::UserLeft { user_id: 1 });
+
+    // Finishing the stream. Everything sent before it still counts.
+    let (mut nova, reply) = server.greet(hello("nova")).await;
+    let expected = vec![user(0, "tim"), user(2, "nova")];
+    assert!(matches!(reply, Some(ServerMsg::Welcome { users, .. }) if users == expected));
+    assert!(matches!(tim.next().await, ServerMsg::UserJoined { .. }));
+    for _ in 0..50 {
+        nova.say("bye").await;
+    }
+    nova.send.finish().unwrap();
+    for _ in 0..50 {
+        assert_eq!(tim.next_chat().await, (2, "bye".to_string()));
+    }
+    assert_eq!(tim.next().await, ServerMsg::UserLeft { user_id: 2 });
+}
+
+#[tokio::test]
+async fn shutdown_disconnects_everyone_promptly() {
+    let server = TestServer::start();
+    let (tim, nova) = tim_and_nova(&server).await;
+
+    server.stop.send(()).unwrap();
+    let everything = async {
+        assert_closed_by_server(tim.connection.closed().await);
+        assert_closed_by_server(nova.connection.closed().await);
+        server.task.await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(4), everything)
+        .await
+        .expect("shutdown took too long");
 }

@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 yodel-proto = { path = "crates/yodel-proto" }
+yodel-server = { path = "crates/yodel-server" }
 
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

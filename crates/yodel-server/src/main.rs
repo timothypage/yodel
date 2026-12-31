@@ -29,6 +29,28 @@ async fn main() -> Result<()> {
 
     let server = Server::bind(args.listen)?;
     info!("listening on {} (UDP)", server.local_addr()?);
-    server.run().await;
+    server.run(shutdown_signal()).await;
     Ok(())
+}
+
+/// Completes on Ctrl-C, or on SIGTERM, which systemd and Docker use to stop
+/// services.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    let terminated = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                sigterm.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminated = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = terminated => {}
+    }
 }

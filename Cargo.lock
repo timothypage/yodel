@@ -1393,6 +1393,7 @@ dependencies = [
  "rustls",
  "tokio",
  "yodel-proto",
+ "yodel-server",
 ]
 
 [[package]]

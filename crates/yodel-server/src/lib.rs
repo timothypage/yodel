@@ -6,13 +6,15 @@ mod tls;
 
 use std::{
     net::SocketAddr,
+    pin::pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use anyhow::{Context, Result};
-use quinn::{Endpoint, TransportConfig};
+use quinn::{Endpoint, TransportConfig, VarInt};
 use rustls::pki_types::CertificateDer;
+use tokio::time::timeout;
 use tracing::{Instrument, info, info_span};
 
 use state::ServerState;
@@ -20,6 +22,12 @@ use state::ServerState;
 /// A connection that stays silent this long is considered dead. Clients send
 /// keep-alives well within it.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long shutdown may spend saying goodbye to clients.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// QUIC close code for a server that is shutting down.
+const CLOSE_SHUTDOWN: VarInt = VarInt::from_u32(4);
 
 pub struct Server {
     endpoint: Endpoint,
@@ -55,10 +63,18 @@ impl Server {
         &self.certificate
     }
 
-    /// Accepts connections until the endpoint is closed. Each one gets its own
-    /// task, so a misbehaving client can't affect the loop or other clients.
-    pub async fn run(self) {
-        while let Some(incoming) = self.endpoint.accept().await {
+    /// Accepts connections until `shutdown` completes, then disconnects everyone.
+    /// Each connection gets its own task, so a misbehaving client can't affect
+    /// the loop or other clients.
+    pub async fn run(self, shutdown: impl Future<Output = ()>) {
+        let mut shutdown = pin!(shutdown);
+        loop {
+            let incoming = tokio::select! {
+                incoming = self.endpoint.accept() => incoming,
+                () = &mut shutdown => break,
+            };
+            let Some(incoming) = incoming else { break };
+
             let span = info_span!("conn", remote = %incoming.remote_address());
             let state = self.state.clone();
             tokio::spawn(
@@ -70,6 +86,12 @@ impl Server {
                 .instrument(span),
             );
         }
+
+        info!("shutting down");
+        self.endpoint
+            .close(CLOSE_SHUTDOWN, b"server is shutting down");
+        // Give the goodbyes a moment to go out, or clients would have to time out.
+        let _ = timeout(SHUTDOWN_TIMEOUT, self.endpoint.wait_idle()).await;
     }
 }
 
