@@ -82,10 +82,10 @@ is understandable with `--loss 5`.
 
 ## 5. `yodel-proto`: voice types
 
-- [ ] `VoiceFrame`, `RelayedVoice`, `MAX_OPUS_BYTES`, with encode and decode helpers
-- [ ] Decoding rejects Opus data over `MAX_OPUS_BYTES`
-- [ ] Bump `PROTO_VERSION` to 1; keep ALPN at `yodel/0` and update its comment
-- [ ] Tests: round-trip, every truncation, garbage, the size limit, and that the largest `RelayedVoice` stays under 1,000 bytes
+- [x] `VoiceFrame`, `RelayedVoice`, `MAX_OPUS_BYTES`, with encode and decode helpers
+- [x] Decoding rejects Opus data over `MAX_OPUS_BYTES`
+- [x] Bump `PROTO_VERSION` to 1; keep ALPN at `yodel/0` and update its comment
+- [x] Tests: round-trip, every truncation, garbage, the size limit, and that the largest `RelayedVoice` stays under 1,000 bytes
 
 **Done when:** `cargo test -p yodel-proto` passes, and a client claiming
 version 0 is still rejected readably.
@@ -138,7 +138,7 @@ Automated or quick to check:
 
 - [ ] All tests pass without a sound card; clippy and `cargo fmt --check` are clean
 - [ ] `yodel-server` builds without ALSA or CMake (try a clean container)
-- [ ] A v0 client gets a readable `Rejected`
+- [x] A v0 client gets a readable `Rejected`
 
 🎧 On one machine:
 

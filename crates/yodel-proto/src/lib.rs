@@ -6,16 +6,22 @@
 mod framing;
 mod messages;
 mod nickname;
+mod voice;
 
 pub use framing::{MAX_FRAME_SIZE, read_msg, write_msg};
 pub use messages::{ClientMsg, ServerMsg, User};
 pub use nickname::{MAX_NICKNAME_CHARS, validate_nickname};
+pub use voice::{DATAGRAM_SEND_BUFFER_BYTES, MAX_OPUS_BYTES, RelayedVoice, VoiceFrame};
 
 /// Bumped on any incompatible message change. Checked in `ClientMsg::Hello`.
-pub const PROTO_VERSION: u16 = 0;
+///
+/// - 0: text chat
+/// - 1: voice datagrams
+pub const PROTO_VERSION: u16 = 1;
 
-/// TLS application protocol name. Fixed for all of v0: a mismatch here fails
-/// inside TLS, whereas a `PROTO_VERSION` mismatch gets a readable rejection.
+/// TLS application protocol name. Stays the same when `PROTO_VERSION` goes up: a
+/// mismatch here fails inside TLS, whereas a version mismatch gets a readable
+/// rejection. Only a change to `Hello` itself would need a new name.
 pub const ALPN: &[u8] = b"yodel/0";
 
 /// Longest chat text, in bytes. Well below `MAX_FRAME_SIZE`, so that any text a
