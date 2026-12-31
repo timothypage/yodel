@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 cpal.workspace = true
+opus.workspace = true
 rtrb.workspace = true
 
 [dev-dependencies]

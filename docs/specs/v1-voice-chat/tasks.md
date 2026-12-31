@@ -31,11 +31,11 @@ Don't assume a callback always gets 480 samples; handle any length. Dropping a
 
 ## 2. Opus
 
-- [ ] Add `opus`; encoder set to `Voip`, 32 kbps, 20 ms, FEC and DTX off
-- [ ] Decoder wrapper with `decode(frame)` and `conceal()`, both returning 960 samples
-- [ ] Collect captured samples into exact 960-sample frames
-- [ ] Put encode → decode into the loopback
-- [ ] Tests: output length, frames stay under 500 bytes, `conceal()` works after a normal frame, garbage input is an error and not a panic
+- [x] Add `opus`; encoder set to `Voip`, 32 kbps, 20 ms, FEC and DTX off
+- [x] Decoder wrapper with `decode(frame)` and `conceal()`, both returning 960 samples
+- [x] Collect captured samples into exact 960-sample frames
+- [x] Put encode → decode into the loopback
+- [x] Tests: output length, frames stay under 500 bytes, `conceal()` works after a normal frame, garbage input is an error and not a panic
 
 **Done when:** tests pass, and 🎧 the loopback still sounds clean.
 

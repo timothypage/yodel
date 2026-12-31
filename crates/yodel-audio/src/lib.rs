@@ -1,9 +1,11 @@
-//! Yodel audio: sound card access for voice chat. No networking and no async.
+//! Yodel audio: sound card access and Opus for voice chat. No networking and no async.
 //!
 //! All audio is 48 kHz mono `f32`.
 
+mod codec;
 mod devices;
 
+pub use codec::{Decoder, Encoder, Samples};
 pub use devices::{Counters, Devices};
 
 pub const SAMPLE_RATE: u32 = 48_000;
