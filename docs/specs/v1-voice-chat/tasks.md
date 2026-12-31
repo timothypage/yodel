@@ -136,8 +136,8 @@ device failure.
 
 Automated or quick to check:
 
-- [ ] All tests pass without a sound card; clippy and `cargo fmt --check` are clean
-- [ ] `yodel-server` builds without ALSA or CMake (try a clean container)
+- [x] All tests pass without a sound card; clippy and `cargo fmt --check` are clean
+- [x] `yodel-server` builds without ALSA or CMake (try a clean container)
 - [x] A v0 client gets a readable `Rejected`
 
 🎧 On one machine:
@@ -145,7 +145,7 @@ Automated or quick to check:
 - [ ] Three clients: two talk at once and the third hears both
 - [ ] Speech is understandable with `netem` at 3% loss and 10 ms of jitter
 - [ ] After a network stall, delay returns to normal within about 10 seconds
-- [ ] 10 minutes of continuous talking doesn't build up delay
+- [x] 10 minutes of continuous talking doesn't build up delay
 - [ ] Text chat works while people are talking
 - [ ] Killing a client mid-sentence doesn't disturb the others
 

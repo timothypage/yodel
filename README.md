@@ -13,10 +13,10 @@ client's voice support is Linux only.
 ## Build
 
 Needs Rust (the version is pinned in `mise.toml`) and a C compiler. The client
-also needs CMake and the ALSA headers. On Ubuntu:
+also needs CMake, pkg-config, and the ALSA headers. On Ubuntu:
 
 ```
-sudo apt install cmake libasound2-dev
+sudo apt install cmake libasound2-dev pkg-config
 ```
 
 ```
@@ -24,7 +24,7 @@ cargo build --release
 ```
 
 This produces `target/release/yodel-server` and `target/release/yodel-cli`. For
-just the server, which needs neither of those packages, add `-p yodel-server`.
+just the server, which needs none of those packages, add `-p yodel-server`.
 
 ## Run a server
 
