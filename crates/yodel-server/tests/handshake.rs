@@ -70,6 +70,12 @@ struct Client {
     recv: RecvStream,
 }
 
+impl Client {
+    async fn next(&mut self) -> ServerMsg {
+        read_msg(&mut self.recv).await.unwrap().unwrap()
+    }
+}
+
 fn hello(nickname: &str) -> ClientMsg {
     ClientMsg::Hello {
         proto_version: PROTO_VERSION,
@@ -108,6 +114,48 @@ async fn welcome_lists_everyone_including_the_new_user() {
         users: vec![user(0, "tim"), user(1, "nova")],
     };
     assert_eq!(reply, Some(expected));
+}
+
+#[tokio::test]
+async fn others_are_told_about_a_join() {
+    let server = TestServer::start();
+    let (mut tim, _) = server.greet(hello("tim")).await;
+    let (_nova, _) = server.greet(hello("nova")).await;
+
+    // Tim's first message after Welcome is Nova's join, not his own.
+    let expected = ServerMsg::UserJoined {
+        user: user(1, "nova"),
+    };
+    assert_eq!(tim.next().await, expected);
+}
+
+#[tokio::test]
+async fn simultaneous_joiners_each_see_everyone_once() {
+    const CLIENTS: u64 = 20;
+    let server = Arc::new(TestServer::start());
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for i in 0..CLIENTS {
+        let server = server.clone();
+        tasks.spawn(async move { server.greet(hello(&format!("user{i}"))).await });
+    }
+
+    // Every client stays connected until all of them have been checked.
+    let mut clients = tasks.join_all().await;
+    for (client, reply) in &mut clients {
+        let Some(ServerMsg::Welcome { users, .. }) = reply else {
+            panic!("expected Welcome, got {reply:?}");
+        };
+        let mut seen: Vec<u64> = users.iter().map(|u| u.id).collect();
+        while seen.len() < CLIENTS as usize {
+            match client.next().await {
+                ServerMsg::UserJoined { user } => seen.push(user.id),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        seen.sort();
+        assert_eq!(seen, (0..CLIENTS).collect::<Vec<_>>());
+    }
 }
 
 #[tokio::test]

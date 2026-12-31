@@ -7,11 +7,11 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use quinn::{Connection, Incoming, RecvStream, SendStream, VarInt};
-use tokio::time::timeout;
+use tokio::{sync::mpsc, time::timeout};
 use tracing::{debug, info};
 use yodel_proto::{ClientMsg, PROTO_VERSION, ServerMsg, read_msg, validate_nickname, write_msg};
 
-use crate::state::ServerState;
+use crate::state::{Joined, ServerState};
 
 /// How long a client has to open the control stream and send `Hello`.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,7 +32,7 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
         .unwrap_or_else(|_| bail!("no Hello within {HELLO_TIMEOUT:?}"));
     // `_recv` is unused for now, but dropping it would tell the client to stop
     // sending.
-    let (mut send, _recv, hello) = match hello {
+    let (send, _recv, hello) = match hello {
         Ok(hello) => hello,
         Err(e) => {
             connection.close(CLOSE_PROTOCOL_ERROR, b"expected Hello");
@@ -48,18 +48,39 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
         }
     };
 
-    let (user_id, users) = state.lock().unwrap().join(nickname.clone());
+    let Joined {
+        user_id,
+        users,
+        outgoing,
+    } = state.lock().unwrap().join(nickname.clone());
     info!(user_id, nickname, "joined");
 
-    let result = write_msg(&mut send, &ServerMsg::Welcome { user_id, users }).await;
-    if result.is_ok() {
-        let reason = connection.closed().await;
-        debug!("connection ended: {reason}");
-    }
+    let welcome = ServerMsg::Welcome { user_id, users };
+    let result = tokio::select! {
+        result = write_loop(send, welcome, outgoing) => result,
+        reason = connection.closed() => {
+            debug!("connection ended: {reason}");
+            Ok(())
+        }
+    };
 
     state.lock().unwrap().leave(user_id);
     info!(user_id, nickname, "left");
     result
+}
+
+/// Sends `Welcome`, then everything queued for this client. Broadcasts that
+/// arrive in the meantime wait in the queue, so `Welcome` is always first.
+async fn write_loop(
+    mut send: SendStream,
+    welcome: ServerMsg,
+    mut outgoing: mpsc::Receiver<ServerMsg>,
+) -> Result<()> {
+    write_msg(&mut send, &welcome).await?;
+    while let Some(msg) = outgoing.recv().await {
+        write_msg(&mut send, &msg).await?;
+    }
+    bail!("client is too slow: its outgoing queue filled up")
 }
 
 struct Hello {

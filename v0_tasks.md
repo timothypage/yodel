@@ -62,12 +62,12 @@ later versions can still decode enough to reject each other.
 
 ## 4. `yodel-cli`: connect and handshake
 
-- [ ] `clap` args: `--nick`, `<host[:port]>`; handle IPv4, IPv6, and DNS names
-- [ ] Custom rustls verifier that skips checks, marked `// v0 ONLY, replaced by TOFU pinning in v5`
-- [ ] Client transport config: ALPN, keep-alive (D4)
-- [ ] Open the bidirectional stream, send `Hello`, print the roster or rejection reason
-- [ ] Clear error when the server is unreachable
-- [ ] Server: broadcast `UserJoined` to everyone else; client prints `* nova joined`
+- [x] `clap` args: `--nick`, `<host[:port]>`; handle IPv4, IPv6, and DNS names
+- [x] Custom rustls verifier that skips checks, marked `// v0 ONLY, replaced by TOFU pinning in v5`
+- [x] Client transport config: ALPN, keep-alive (D4)
+- [x] Open the bidirectional stream, send `Hello`, print the roster or rejection reason
+- [x] Clear error when the server is unreachable
+- [x] Server: broadcast `UserJoined` to everyone else; client prints `* nova joined`
 
 Register the session, snapshot the roster, and queue `UserJoined` under one lock
 hold. Otherwise simultaneous joiners can miss each other. `Welcome` must also be
