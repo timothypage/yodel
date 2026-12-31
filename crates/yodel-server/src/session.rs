@@ -51,12 +51,10 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
 
     let Joined {
         user_id,
+        nickname,
         users,
         outgoing,
-    } = state
-        .lock()
-        .unwrap()
-        .join(nickname.clone(), connection.clone());
+    } = state.lock().unwrap().join(nickname, connection.clone());
     info!(user_id, nickname, "joined");
 
     let welcome = ServerMsg::Welcome { user_id, users };

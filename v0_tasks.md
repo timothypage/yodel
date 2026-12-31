@@ -104,7 +104,7 @@ not in the DESIGN.md list (`jiff` or `chrono`).
 
 ## 7. Edge cases
 
-- [ ] Nickname collisions: `tim`, `tim-2`, `tim-3`; truncate the base so the result fits 32 chars
+- [x] Nickname collisions: `tim`, `tim-2`, `tim-3`; truncate the base so the result fits 32 chars
 - [x] Test: wrong `PROTO_VERSION` gets a readable `Rejected`
 - [x] Test: an oversized or garbage frame drops only that client
 - [x] Client: over-long input shows an error instead of disconnecting

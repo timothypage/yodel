@@ -367,3 +367,35 @@ async fn shutdown_disconnects_everyone_promptly() {
         .await
         .expect("shutdown took too long");
 }
+
+#[tokio::test]
+async fn taken_nicknames_are_numbered_and_reused() {
+    async fn join_as_tim(server: &TestServer) -> (Client, String) {
+        let (client, reply) = server.greet(hello("tim")).await;
+        let Some(ServerMsg::Welcome { user_id, users }) = reply else {
+            panic!("expected Welcome, got {reply:?}");
+        };
+        let me = users.into_iter().find(|u| u.id == user_id).unwrap();
+        (client, me.nickname)
+    }
+
+    let server = TestServer::start();
+    let (mut first, name) = join_as_tim(&server).await;
+    assert_eq!(name, "tim");
+    let (second, name) = join_as_tim(&server).await;
+    assert_eq!(name, "tim-2");
+    let (_third, name) = join_as_tim(&server).await;
+    assert_eq!(name, "tim-3");
+
+    // Others see the final nickname too.
+    let expected = ServerMsg::UserJoined {
+        user: user(1, "tim-2"),
+    };
+    assert_eq!(first.next().await, expected);
+    assert!(matches!(first.next().await, ServerMsg::UserJoined { .. }));
+
+    second.connection.close(0u8.into(), b"");
+    assert_eq!(first.next().await, ServerMsg::UserLeft { user_id: 1 });
+    let (_fourth, name) = join_as_tim(&server).await;
+    assert_eq!(name, "tim-2");
+}

@@ -6,7 +6,7 @@ use std::{
 use quinn::{Connection, VarInt};
 use tokio::sync::mpsc;
 use tracing::warn;
-use yodel_proto::{ServerMsg, User};
+use yodel_proto::{MAX_NICKNAME_CHARS, ServerMsg, User};
 
 /// How many messages may wait for one client before we give up on it.
 const QUEUE_SIZE: usize = 256;
@@ -31,6 +31,8 @@ struct SessionHandle {
 /// What a new session needs to get going.
 pub struct Joined {
     pub user_id: u64,
+    /// The final nickname, which may differ from the requested one.
+    pub nickname: String,
     /// Everyone here, in join order, including the new user.
     pub users: Vec<User>,
     /// Messages to send to this client.
@@ -38,16 +40,20 @@ pub struct Joined {
 }
 
 impl ServerState {
-    /// Registers a user and tells everyone else.
+    /// Registers a user and tells everyone else. If the nickname is taken, the
+    /// user gets a numbered one instead.
     ///
     /// The announcement, registration, and roster all happen under one lock, so
     /// users joining at the same time each learn about the other exactly once.
     pub fn join(&mut self, nickname: String, connection: Connection) -> Joined {
         let user_id = self.next_user_id;
         self.next_user_id += 1;
+        let nickname = unique_nickname(&nickname, |name| {
+            self.sessions.values().any(|s| s.user.nickname == name)
+        });
         let user = User {
             id: user_id,
-            nickname,
+            nickname: nickname.clone(),
         };
 
         // Not registered yet, so the new user doesn't get their own join.
@@ -65,6 +71,7 @@ impl ServerState {
         users.sort_by_key(|u| u.id); // HashMap order is random
         Joined {
             user_id,
+            nickname,
             users,
             outgoing,
         }
@@ -103,5 +110,51 @@ impl ServerState {
             }
             queued
         });
+    }
+}
+
+/// Returns `wanted`, or the first free one of `wanted-2`, `wanted-3`, and so on.
+/// Long names are shortened to make room for the number.
+fn unique_nickname(wanted: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let mut candidate = wanted.to_string();
+    let mut n = 2;
+    while is_taken(&candidate) {
+        let suffix = format!("-{n}");
+        let room = MAX_NICKNAME_CHARS - suffix.len();
+        let base: String = wanted.chars().take(room).collect();
+        candidate = format!("{}{suffix}", base.trim_end());
+        n += 1;
+    }
+    candidate
+}
+
+#[cfg(test)]
+mod tests {
+    use yodel_proto::validate_nickname;
+
+    use super::*;
+
+    fn unique(wanted: &str, taken: &[&str]) -> String {
+        unique_nickname(wanted, |name| taken.contains(&name))
+    }
+
+    #[test]
+    fn numbers_taken_nicknames() {
+        assert_eq!(unique("tim", &["nova"]), "tim");
+        assert_eq!(unique("tim", &["tim"]), "tim-2");
+        assert_eq!(unique("tim", &["tim", "tim-2"]), "tim-3");
+        assert_eq!(unique("tim", &["tim", "tim-3"]), "tim-2");
+        assert_eq!(unique("tim-2", &["tim-2"]), "tim-2-2");
+    }
+
+    #[test]
+    fn numbered_nicknames_stay_within_the_limit() {
+        let long = "é".repeat(MAX_NICKNAME_CHARS);
+        let numbered = unique(&long, &[&long]);
+        assert_eq!(
+            numbered,
+            format!("{}-2", "é".repeat(MAX_NICKNAME_CHARS - 2))
+        );
+        assert_eq!(validate_nickname(&numbered).unwrap(), numbered);
     }
 }
