@@ -11,6 +11,7 @@ jiff.workspace = true
 quinn.workspace = true
 rustls.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+yodel-audio.workspace = true
 yodel-proto.workspace = true
 
 [dev-dependencies]

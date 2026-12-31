@@ -106,15 +106,15 @@ for one, not expect an exact count.
 
 ## 7. Voice in the CLI
 
-- [ ] `--no-audio`; use it in the existing CLI tests
-- [ ] Start the engine after `Welcome`; on failure, exit and suggest `--no-audio`
-- [ ] Set the client's `datagram_send_buffer_size` to 4 KiB
-- [ ] `on_frame` → `send_datagram`
-- [ ] Receive task: `read_datagram` → decode → `receive`; drop voice from unknown users
-- [ ] Empty line toggles the mic and prints its state; lines of only spaces are ignored
-- [ ] `UserLeft` calls `remove_speaker`
-- [ ] Ctrl-C and Ctrl-D still exit promptly with the mic on
-- [ ] Test: with `--no-audio`, an empty line does nothing
+- [x] `--no-audio`; use it in the existing CLI tests
+- [x] Start the engine after `Welcome`; on failure, exit and suggest `--no-audio`
+- [x] Set the client's `datagram_send_buffer_size` to 4 KiB
+- [x] `on_frame` → `send_datagram`
+- [x] Receive task: `read_datagram` → decode → `receive`; drop voice from unknown users
+- [x] Empty line toggles the mic and prints its state; lines of only spaces are ignored
+- [x] `UserLeft` calls `remove_speaker`
+- [x] Ctrl-C and Ctrl-D still exit promptly with the mic on
+- [x] Test: with `--no-audio`, an empty line does nothing
 
 The receive task needs to know who is present, but `Screen` owns that list
 today. Share just the set of user IDs, not the whole `Screen`.

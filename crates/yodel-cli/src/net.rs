@@ -75,7 +75,9 @@ fn client_config() -> Result<quinn::ClientConfig> {
     crypto.alpn_protocols = vec![yodel_proto::ALPN.to_vec()];
 
     let mut transport = TransportConfig::default();
-    transport.keep_alive_interval(Some(KEEP_ALIVE));
+    transport
+        .keep_alive_interval(Some(KEEP_ALIVE))
+        .datagram_send_buffer_size(yodel_proto::DATAGRAM_SEND_BUFFER_BYTES);
 
     let mut config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(crypto)?));
     config.transport_config(Arc::new(transport));

@@ -34,7 +34,7 @@ impl Cli {
     /// Starts a client and waits until it has printed the roster.
     async fn join(nick: &str, addr: &str) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_yodel-cli"))
-            .args(["--nick", nick, addr])
+            .args(["--no-audio", "--nick", nick, addr])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -104,6 +104,40 @@ async fn end_of_input_delivers_everything_then_leaves() {
         let line = tim.line(PROMPT).await;
         assert!(line.ends_with(&format!(" nova: m{i}")), "{line}");
     }
+    assert_eq!(tim.line(PROMPT).await, "* nova left");
+}
+
+#[tokio::test]
+async fn blank_lines_do_nothing_without_audio() {
+    let (addr, _stop) = start_server();
+    let (mut tim, mut nova) = tim_and_nova(&addr).await;
+
+    let mut stdin = nova.stdin.take().unwrap();
+    stdin.write_all(b"\n  \n\nhi\n").await.unwrap();
+    for cli in [&mut tim, &mut nova] {
+        let line = cli.line(PROMPT).await;
+        assert!(line.ends_with(" nova: hi"), "{line}");
+    }
+}
+
+/// An empty ALSA configuration has no devices, whatever this machine has.
+#[tokio::test]
+async fn without_a_sound_card_no_audio_is_suggested() {
+    let (addr, _stop) = start_server();
+    let mut tim = Cli::join("tim", &addr).await;
+
+    let output = Command::new(env!("CARGO_BIN_EXE_yodel-cli"))
+        .args(["--nick", "nova", &addr])
+        .env("ALSA_CONFIG_PATH", "/dev/null")
+        .stdin(Stdio::null())
+        .output();
+    let output = timeout(PROMPT, output).await.unwrap().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("--no-audio"), "{stderr}");
+
+    // She says goodbye properly.
+    assert_eq!(tim.line(PROMPT).await, "* nova joined");
     assert_eq!(tim.line(PROMPT).await, "* nova left");
 }
 
