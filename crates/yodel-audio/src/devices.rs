@@ -32,7 +32,7 @@ const CONFIG: StreamConfig = StreamConfig {
     buffer_size: BufferSize::Fixed(BUFFER_SAMPLES),
 };
 
-/// Glitches since the devices were opened.
+/// What has happened since the devices were opened, glitches above all.
 #[derive(Debug, Default)]
 pub struct Counters {
     /// Capture callbacks that dropped samples because the ring was full.
@@ -41,6 +41,9 @@ pub struct Counters {
     pub underruns: AtomicU64,
     /// Glitches reported by the sound system itself, in either direction.
     pub xruns: AtomicU64,
+    /// Callbacks so far. A device whose count stops rising has died.
+    pub(crate) captures: AtomicU64,
+    pub(crate) playbacks: AtomicU64,
 }
 
 /// Both open devices. Audio runs until this is dropped.
@@ -123,6 +126,7 @@ fn refused(kind: &str, device: &cpal::Device) -> String {
 
 /// `samples` can be any length, whatever buffer size we asked for.
 fn capture_callback(samples: &[f32], ring: &mut Producer<f32>, counters: &Counters) {
+    counters.captures.fetch_add(1, Relaxed);
     let (_, dropped) = ring.push_partial_slice(samples);
     if !dropped.is_empty() {
         counters.overruns.fetch_add(1, Relaxed);
@@ -131,6 +135,7 @@ fn capture_callback(samples: &[f32], ring: &mut Producer<f32>, counters: &Counte
 
 /// `out` can be any length, and may hold stale samples until we overwrite them.
 fn playback_callback(out: &mut [f32], ring: &mut Consumer<f32>, counters: &Counters) {
+    counters.playbacks.fetch_add(1, Relaxed);
     let (_, missing) = ring.pop_partial_slice(out);
     if !missing.is_empty() {
         missing.fill(0.0);

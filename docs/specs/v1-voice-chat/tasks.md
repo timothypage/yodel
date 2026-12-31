@@ -124,10 +124,10 @@ sent until the mic is turned on.
 
 ## 8. Diagnostics and failures
 
-- [ ] `--voice-stats`: one line per speaker on stderr every 5 s
-- [ ] Device failure mid-session prints a message and leaves text chat running
-- [ ] README: build dependencies, mic toggle, headphones, `--no-audio`
-- [ ] DESIGN.md: add `yodel-audio` to the workspace layout
+- [x] `--voice-stats`: one line per speaker on stderr every 5 s
+- [x] Device failure mid-session prints a message and leaves text chat running
+- [x] README: build dependencies, mic toggle, headphones, `--no-audio`
+- [x] DESIGN.md: add `yodel-audio` to the workspace layout
 
 **Done when:** stats show loss when `netem` adds some, and chat survives a
 device failure.

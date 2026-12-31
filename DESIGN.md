@@ -54,6 +54,7 @@ yodel/
 ├── Cargo.toml            # workspace
 ├── crates/
 │   ├── yodel-proto/      # shared protocol types + framing (serde)
+│   ├── yodel-audio/      # mic, speakers, Opus, jitter buffer; no networking
 │   ├── yodel-server/     # the single-binary server
 │   └── yodel-cli/        # headless client; dev tool now, rust core of the Tauri app later
 └── DESIGN.md

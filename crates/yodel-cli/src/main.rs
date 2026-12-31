@@ -37,6 +37,10 @@ struct Args {
     #[arg(long)]
     no_audio: bool,
 
+    /// Print how well each speaker is being received, every 5 seconds
+    #[arg(long)]
+    voice_stats: bool,
+
     /// Server to join, as host[:port]
     server: ServerAddr,
 }
@@ -58,8 +62,14 @@ async fn main() -> Result<()> {
     } else {
         Voice::start(connection.clone(), &users)
     };
-    let result = match voice {
-        Ok(voice) => run(&connection, send, recv, screen, Arc::new(voice)).await,
+    let result = match voice.map(Arc::new) {
+        Ok(voice) => {
+            if args.voice_stats {
+                let voice = voice.clone();
+                tokio::spawn(async move { voice.print_stats().await });
+            }
+            run(&connection, send, recv, screen, voice).await
+        }
         Err(e) => Err(e),
     };
 

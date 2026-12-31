@@ -1,11 +1,12 @@
 //! Connects the audio engine to the network.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -13,35 +14,47 @@ use quinn::Connection;
 use yodel_audio::{AudioEngine, EncodedFrame};
 use yodel_proto::{RelayedVoice, ServerMsg, User, VoiceFrame};
 
+use crate::screen::sanitize;
+
+const STATS_INTERVAL: Duration = Duration::from_secs(5);
+
 pub struct Voice {
     /// `None` with `--no-audio`.
     engine: Option<AudioEngine>,
+    /// Set once a device has failed. Voice doesn't come back after that.
+    failed: Arc<AtomicBool>,
     mic_on: AtomicBool,
-    /// User IDs of everyone here. Held while passing voice to the engine, so
+    /// Nicknames of everyone here, by user ID. Held while passing voice to the engine, so
     /// that a straggling datagram can't bring back someone who has just left.
-    present: Mutex<HashSet<u64>>,
+    present: Mutex<HashMap<u64, String>>,
 }
 
 impl Voice {
     /// Opens the microphone and speakers, with the mic off.
     pub fn start(connection: Connection, users: &[User]) -> Result<Self> {
-        let engine = AudioEngine::start(
-            move |frame| send(&connection, &frame),
-            |e| eprintln!("* voice stopped: {e:#}\n* text chat still works; restart to talk again"),
-        )
+        let failed = Arc::new(AtomicBool::new(false));
+        let engine = AudioEngine::start(move |frame| send(&connection, &frame), {
+            let failed = failed.clone();
+            move |e| {
+                failed.store(true, Relaxed);
+                eprintln!("* voice stopped: {e:#}");
+                eprintln!("* text chat still works; restart yodel-cli to get voice back");
+            }
+        })
         .context("could not start audio (use --no-audio for text chat only)")?;
-        Ok(Self::new(Some(engine), users))
+        Ok(Self::new(Some(engine), failed, users))
     }
 
     pub fn disabled(users: &[User]) -> Self {
-        Self::new(None, users)
+        Self::new(None, Arc::default(), users)
     }
 
-    fn new(engine: Option<AudioEngine>, users: &[User]) -> Self {
+    fn new(engine: Option<AudioEngine>, failed: Arc<AtomicBool>, users: &[User]) -> Self {
         Self {
             engine,
+            failed,
             mic_on: AtomicBool::new(false),
-            present: Mutex::new(users.iter().map(|u| u.id).collect()),
+            present: Mutex::new(users.iter().map(name_by_id).collect()),
         }
     }
 
@@ -52,6 +65,9 @@ impl Voice {
     /// Switches the mic on or off, and returns the line to print.
     pub fn toggle_mic(&self) -> Option<&'static str> {
         let engine = self.engine.as_ref()?;
+        if self.failed.load(Relaxed) {
+            return Some("* voice has stopped; restart yodel-cli to get it back");
+        }
         let on = !self.mic_on.fetch_xor(true, Relaxed);
         engine.set_transmitting(on);
         Some(if on {
@@ -72,7 +88,7 @@ impl Voice {
     pub fn observe(&self, msg: &ServerMsg) {
         match msg {
             ServerMsg::UserJoined { user } => {
-                self.present.lock().unwrap().insert(user.id);
+                self.present.lock().unwrap().extend([name_by_id(user)]);
             }
             ServerMsg::UserLeft { user_id } => {
                 let mut present = self.present.lock().unwrap();
@@ -85,6 +101,27 @@ impl Voice {
         }
     }
 
+    /// Prints a line about each speaker every few seconds, forever. The numbers
+    /// are totals, except for the depth.
+    pub async fn print_stats(&self) {
+        let Some(engine) = &self.engine else { return };
+        loop {
+            tokio::time::sleep(STATS_INTERVAL).await;
+            for speaker in engine.stats() {
+                let present = self.present.lock().unwrap();
+                let Some(name) = present.get(&speaker.from) else {
+                    continue; // just left
+                };
+                let j = speaker.jitter;
+                let underruns = engine.counters().underruns.load(Relaxed);
+                eprintln!(
+                    "* {name}: received {}, lost {}, late {}, skipped {}, depth {}, underruns {underruns}",
+                    j.received, j.lost, j.late, j.skipped, j.depth
+                );
+            }
+        }
+    }
+
     /// Plays voice from the server until the connection ends.
     pub async fn receive(&self, connection: &Connection) {
         while let Ok(datagram) = connection.read_datagram().await {
@@ -94,7 +131,7 @@ impl Voice {
                 continue;
             };
             let present = self.present.lock().unwrap();
-            if present.contains(&from) {
+            if present.contains_key(&from) {
                 let frame = EncodedFrame {
                     seq: frame.seq,
                     end: frame.end,
@@ -104,6 +141,10 @@ impl Voice {
             }
         }
     }
+}
+
+fn name_by_id(user: &User) -> (u64, String) {
+    (user.id, sanitize(&user.nickname))
 }
 
 /// Runs on the audio thread. Neither step waits, and a frame that can't be sent

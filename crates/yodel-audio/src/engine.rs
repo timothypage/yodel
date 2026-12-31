@@ -1,12 +1,12 @@
 //! Ties the devices, the sender, and the mixer together on one thread.
 
 use std::{
-    sync::{Arc, mpsc},
+    sync::{Arc, atomic::Ordering::Relaxed, mpsc},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rtrb::{Consumer, Producer};
 
 use crate::{
@@ -16,6 +16,10 @@ use crate::{
 
 /// How often the audio thread checks the ring buffers.
 const WAKE_INTERVAL: Duration = Duration::from_millis(5);
+
+/// How long a device may go without a callback before we call it dead. They
+/// normally come every 10 ms, but switching to another device takes a moment.
+const STALL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How much audio to keep ready for the speakers.
 const PLAYBACK_SAMPLES: usize = 2 * FRAME_SAMPLES;
@@ -115,6 +119,8 @@ fn run(
     mut on_frame: impl FnMut(EncodedFrame),
 ) -> Result<()> {
     let mut mixer = Mixer::default();
+    let mut microphone = Watchdog::new(Instant::now());
+    let mut speakers = Watchdog::new(Instant::now());
     loop {
         // Doubles as the sleep between checks.
         let mut next = commands.recv_timeout(WAKE_INTERVAL).ok();
@@ -138,8 +144,44 @@ fn run(
         if let Ok(e) = devices.errors.try_recv() {
             return Err(e);
         }
+        // Not every failure is reported. When PipeWire drops a stream, for one,
+        // the callbacks just stop.
+        let now = Instant::now();
+        let counters = &devices.counters;
+        ensure!(
+            microphone.is_alive(counters.captures.load(Relaxed), now),
+            "the microphone stopped responding"
+        );
+        ensure!(
+            speakers.is_alive(counters.playbacks.load(Relaxed), now),
+            "the speakers stopped responding"
+        );
         drain_capture(&mut devices.capture, &mut sender, &mut on_frame)?;
         fill_playback(&mut devices.playback, &mut mixer);
+    }
+}
+
+/// Notices when a device's callbacks stop coming.
+struct Watchdog {
+    callbacks: u64,
+    changed_at: Instant,
+}
+
+impl Watchdog {
+    fn new(now: Instant) -> Self {
+        Self {
+            callbacks: 0,
+            changed_at: now,
+        }
+    }
+
+    /// Takes the number of callbacks so far.
+    fn is_alive(&mut self, callbacks: u64, now: Instant) -> bool {
+        if callbacks != self.callbacks {
+            self.callbacks = callbacks;
+            self.changed_at = now;
+        }
+        now - self.changed_at < STALL_TIMEOUT
     }
 }
 
@@ -180,6 +222,19 @@ mod tests {
     use rtrb::RingBuffer;
 
     use super::*;
+
+    #[test]
+    fn watchdog_notices_when_callbacks_stop() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut watchdog = Watchdog::new(start);
+        assert!(watchdog.is_alive(0, at(4))); // slow to start
+        assert!(watchdog.is_alive(1, at(6)));
+        assert!(watchdog.is_alive(1, at(10)));
+        assert!(watchdog.is_alive(2, at(12))); // back after a pause
+        assert!(watchdog.is_alive(2, at(16)));
+        assert!(!watchdog.is_alive(2, at(17)));
+    }
 
     #[test]
     fn capture_is_cut_into_whole_frames() {

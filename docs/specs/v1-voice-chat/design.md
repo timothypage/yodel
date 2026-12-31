@@ -156,6 +156,8 @@ impl AudioEngine {
 - If a device refuses, fail with an error that names the device and settings.
 - If a device fails mid-session, report it and keep text chat running.
   Restarting the client recovers voice.
+- Errors from `cpal` aren't enough to notice this: when PipeWire drops a stream,
+  the callbacks just stop. A device with no callback for 5 s counts as failed.
 
 Tried on the dev machine (Ubuntu 24.04, PipeWire 1.0.5): this configuration
 opens, delivers exactly 480 samples per callback, and works in two processes at
