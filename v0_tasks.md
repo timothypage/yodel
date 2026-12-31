@@ -35,12 +35,12 @@ The server is a lib + bin so integration tests can start it in-process on port 0
 
 ## 2. `yodel-proto`: messages and framing
 
-- [ ] `ClientMsg`, `ServerMsg`, `User`; derive `Debug`, `Clone`, `PartialEq` as well as serde
-- [ ] Constants: `PROTO_VERSION`, `ALPN`, `DEFAULT_PORT` (5316), `MAX_FRAME_SIZE` (64 KiB)
-- [ ] `write_msg`: u32 LE length + postcard body; refuse oversized messages
-- [ ] `read_msg`: check the length *before* allocating; `Ok(None)` only on EOF at a frame boundary; EOF mid-frame is an error
-- [ ] Nickname validation helper (trim, 1–32 chars, no control characters)
-- [ ] Tests: round-trip every variant, several frames back to back, clean EOF, truncated frame, oversized length, garbage body, nickname rules
+- [x] `ClientMsg`, `ServerMsg`, `User`; derive `Debug`, `Clone`, `PartialEq` as well as serde
+- [x] Constants: `PROTO_VERSION`, `ALPN`, `DEFAULT_PORT` (5316), `MAX_FRAME_SIZE` (64 KiB)
+- [x] `write_msg`: u32 LE length + postcard body; refuse oversized messages
+- [x] `read_msg`: check the length *before* allocating; `Ok(None)` only on EOF at a frame boundary; EOF mid-frame is an error
+- [x] Nickname validation helper (trim, 1–32 chars, no control characters)
+- [x] Tests: round-trip every variant, several frames back to back, clean EOF, truncated frame, oversized length, garbage body, nickname rules
 
 Keep `Hello` as the first variant with `proto_version` as its first field, so
 later versions can still decode enough to reject each other.
