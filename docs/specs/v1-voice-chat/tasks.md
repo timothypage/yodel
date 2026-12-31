@@ -1,0 +1,161 @@
+# Yodel v1 Tasks
+
+Goal: talk to each other from the terminal. Spec: [design.md](./design.md).
+
+Tasks run in order; each ends in something you can check and is roughly one
+commit. Tasks 1–4 need no network and tasks 5–6 need no sound card. Tasks 5–6
+don't depend on 1–4, so they can be done first if you want a break from audio.
+
+🎧 marks checks that need a person with headphones.
+
+## 0. Setup
+
+- [x] Install `libasound2-dev` and `cmake`
+- [x] Confirm the default devices open at 48 kHz mono with 480-sample buffers
+- [x] Commit the docs move: `docs/specs/`, trimmed DESIGN.md, `v0_tasks.md` removed
+
+## 1. Raw loopback
+
+- [ ] Create `yodel-audio` (lib); add `cpal` and `rtrb` to `[workspace.dependencies]`
+- [ ] Open the default input and output: 48 kHz, mono, `f32`, `BufferSize::Fixed(480)`
+- [ ] Errors name the device and the settings it refused
+- [ ] Callbacks only copy to or from an `rtrb` ring buffer; count overruns and underruns with atomics
+- [ ] An empty playback ring plays silence, never stale samples
+- [ ] `examples/loopback.rs`: mic → ring → thread → ring → speakers
+
+Don't assume a callback always gets 480 samples; handle any length. Dropping a
+`cpal` stream stops it, so something must own both for as long as audio runs.
+
+**Done when:** 🎧 you hear yourself cleanly through the loopback, and
+`cargo build -p yodel-server` pulls in neither `cpal` nor `opus`.
+
+## 2. Opus
+
+- [ ] Add `opus`; encoder set to `Voip`, 32 kbps, 20 ms, FEC and DTX off
+- [ ] Decoder wrapper with `decode(frame)` and `conceal()`, both returning 960 samples
+- [ ] Collect captured samples into exact 960-sample frames
+- [ ] Put encode → decode into the loopback
+- [ ] Tests: output length, frames stay under 500 bytes, `conceal()` works after a normal frame, garbage input is an error and not a panic
+
+**Done when:** tests pass, and 🎧 the loopback still sounds clean.
+
+## 3. Jitter buffer
+
+A plain data structure: no clock, threads, or audio. This is the trickiest part
+of v1, so it gets its own commit and the most tests.
+
+- [ ] `push(frame)` and `pop() -> Play(frame) | Conceal | Idle`
+- [ ] Start of speech: wait for 3 frames, 3 pops, or `end`; start at the lowest `seq`
+- [ ] Missing frame with later ones waiting: conceal and move on
+- [ ] Empty buffer: conceal without moving on; go idle after 5 in a row
+- [ ] Go idle after playing the `end` frame
+- [ ] Drop duplicates and frames at or before the last one played, including across a pause
+- [ ] Win back delay: skip one frame if depth stayed at 5 or more for 2 s; above 10 frames, keep the newest 3
+- [ ] Counters: received, lost, late, skipped, current depth
+- [ ] One unit test per row of the design's behavior table
+- [ ] Seeded simulation with loss, reordering, delay spikes, and clock drift
+
+In the simulation, assert that depth stays bounded, `seq` never goes backwards,
+and speech always resumes after a stall.
+
+**Done when:** `cargo test -p yodel-audio` passes without a sound card.
+
+## 4. `AudioEngine`
+
+- [ ] Audio thread: wake about every 5 ms, encode captured frames, keep 2 frames in the playback ring
+- [ ] `start`, `set_transmitting`, `receive`, `remove_speaker`, `stats`, as in the design
+- [ ] Mic off: send one last frame with `end: true`, then discard samples
+- [ ] Mic on: discard anything still in the capture ring and reset the encoder
+- [ ] `seq` keeps counting across mic toggles
+- [ ] One jitter buffer and decoder per speaker, created on their first frame
+- [ ] Mix by summing, then clamp to ±1.0
+- [ ] Report a device failure once through `on_error`
+- [ ] Dropping the engine stops the thread and closes the devices
+- [ ] Rebuild the loopback on `AudioEngine`, with `--loss <percent>`
+- [ ] Tests: mixing two speakers and clamping; encode → drop packets → jitter buffer → decode gives the right length
+
+Keep the per-frame work (encode, mix) in functions that don't touch `cpal`, so
+the tests can call them directly.
+
+**Done when:** 🎧 the loopback runs for 5 minutes with no underruns, and speech
+is understandable with `--loss 5`.
+
+## 5. `yodel-proto`: voice types
+
+- [ ] `VoiceFrame`, `RelayedVoice`, `MAX_OPUS_BYTES`, with encode and decode helpers
+- [ ] Decoding rejects Opus data over `MAX_OPUS_BYTES`
+- [ ] Bump `PROTO_VERSION` to 1; keep ALPN at `yodel/0` and update its comment
+- [ ] Tests: round-trip, every truncation, garbage, the size limit, and that the largest `RelayedVoice` stays under 1,000 bytes
+
+**Done when:** `cargo test -p yodel-proto` passes, and a client claiming
+version 0 is still rejected readably.
+
+## 6. Server relay
+
+- [ ] Voice loop per session: `read_datagram` → decode → add `from` → send to everyone else
+- [ ] `ServerState::voice` sends to all sessions but the speaker's and ignores failed sends
+- [ ] A malformed datagram disconnects its sender with a protocol error
+- [ ] Set `datagram_send_buffer_size` to 4 KiB
+- [ ] Integration tests: two listeners receive it, the speaker doesn't, `from` is right, and a bad datagram drops only its sender
+- [ ] Integration test: chat still arrives while voice is flowing
+
+Datagrams can be lost even on loopback, so tests should send several and wait
+for one, not expect an exact count.
+
+**Done when:** `cargo test -p yodel-server` passes.
+
+## 7. Voice in the CLI
+
+- [ ] `--no-audio`; use it in the existing CLI tests
+- [ ] Start the engine after `Welcome`; on failure, exit and suggest `--no-audio`
+- [ ] Set the client's `datagram_send_buffer_size` to 4 KiB
+- [ ] `on_frame` → `send_datagram`
+- [ ] Receive task: `read_datagram` → decode → `receive`; drop voice from unknown users
+- [ ] Empty line toggles the mic and prints its state; lines of only spaces are ignored
+- [ ] `UserLeft` calls `remove_speaker`
+- [ ] Ctrl-C and Ctrl-D still exit promptly with the mic on
+- [ ] Test: with `--no-audio`, an empty line does nothing
+
+The receive task needs to know who is present, but `Screen` owns that list
+today. Share just the set of user IDs, not the whole `Screen`.
+
+**Done when:** 🎧 two clients on one machine hear each other, and nothing is
+sent until the mic is turned on.
+
+## 8. Diagnostics and failures
+
+- [ ] `--voice-stats`: one line per speaker on stderr every 5 s
+- [ ] Device failure mid-session prints a message and leaves text chat running
+- [ ] README: build dependencies, mic toggle, headphones, `--no-audio`
+- [ ] DESIGN.md: add `yodel-audio` to the workspace layout
+
+**Done when:** stats show loss when `netem` adds some, and chat survives a
+device failure.
+
+## 9. Acceptance
+
+Automated or quick to check:
+
+- [ ] All tests pass without a sound card; clippy and `cargo fmt --check` are clean
+- [ ] `yodel-server` builds without ALSA or CMake (try a clean container)
+- [ ] A v0 client gets a readable `Rejected`
+
+🎧 On one machine:
+
+- [ ] Three clients: two talk at once and the third hears both
+- [ ] Speech is understandable with `netem` at 3% loss and 10 ms of jitter
+- [ ] After a network stall, delay returns to normal within about 10 seconds
+- [ ] 10 minutes of continuous talking doesn't build up delay
+- [ ] Text chat works while people are talking
+- [ ] Killing a client mid-sentence doesn't disturb the others
+
+🎧 Over a real network (see the design's open question):
+
+- [ ] Server on a VPS, both clients here; this also covers most of v0's unchecked demo
+- [ ] Conversation between two people on different networks
+
+## Not in v1
+
+Hold-to-talk, TUI, echo cancellation, resampling, device selection, FEC, voice
+activity detection, mute/deafen, macOS and Windows. See the design for where
+each lands.
