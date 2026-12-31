@@ -114,15 +114,15 @@ not in the DESIGN.md list (`jiff` or `chrono`).
 
 ## 8. Acceptance
 
-- [ ] `cargo run -p yodel-server` starts with no config
-- [ ] Two `yodel-cli` instances chat with each other
-- [ ] Client A sees B join and leave
-- [ ] SIGKILLed client is removed within the idle timeout and others see `UserLeft`
-- [ ] Two clients sit idle for several minutes and stay connected
-- [ ] Mismatched `PROTO_VERSION` gets a readable `Rejected`
-- [ ] All tests pass; clippy is clean
+- [x] `cargo run -p yodel-server` starts with no config
+- [x] Two `yodel-cli` instances chat with each other
+- [x] Client A sees B join and leave
+- [x] SIGKILLed client is removed within the idle timeout and others see `UserLeft`
+- [x] Two clients sit idle for several minutes and stay connected
+- [x] Mismatched `PROTO_VERSION` gets a readable `Rejected`
+- [x] All tests pass; clippy is clean
 - [ ] Demo across two real machines, ideally over the internet with the UDP port forwarded
-- [ ] Short README: build, run, connect
+- [x] Short README: build, run, connect
 
 ## Not in v0
 

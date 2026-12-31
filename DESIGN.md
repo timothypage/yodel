@@ -236,11 +236,12 @@ yodel-cli --nick tim <host[:port]>
 |-------|-----|
 | `tokio` | async runtime |
 | `quinn` | QUIC |
-| `rustls`, `rcgen` | TLS, self-signed cert |
+| `rustls`, `rcgen` | TLS, self-signed cert (using `aws-lc-rs`, which needs a C compiler) |
 | `serde`, `postcard` | message encoding |
 | `anyhow` | error handling (fine for now; `thiserror` in `yodel-proto` if it grows) |
 | `tracing`, `tracing-subscriber` | logging |
 | `clap` | CLI args |
+| `jiff` | local time in the CLI |
 
 ## Build order (suggested commits)
 
@@ -255,13 +256,13 @@ yodel-cli --nick tim <host[:port]>
 
 ## Acceptance checklist
 
-- [ ] `cargo run -p yodel-server` starts with no config
-- [ ] Two `yodel-cli` instances chat with each other
-- [ ] Client A sees B join and leave
-- [ ] Killing a client (SIGKILL) removes it server-side within QUIC idle
+- [x] `cargo run -p yodel-server` starts with no config
+- [x] Two `yodel-cli` instances chat with each other
+- [x] Client A sees B join and leave
+- [x] Killing a client (SIGKILL) removes it server-side within QUIC idle
       timeout, and others see `UserLeft`
-- [ ] Mismatched `PROTO_VERSION` gets a readable `Rejected` message
-- [ ] `yodel-proto` round-trip tests pass
+- [x] Mismatched `PROTO_VERSION` gets a readable `Rejected` message
+- [x] `yodel-proto` round-trip tests pass
 
 ## Known v0 debts (intentional)
 
