@@ -10,5 +10,5 @@ clap.workspace = true
 jiff.workspace = true
 quinn.workspace = true
 rustls.workspace = true
-tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 yodel-proto.workspace = true

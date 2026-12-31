@@ -4,7 +4,9 @@ use std::{net::Ipv4Addr, sync::Arc};
 
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream};
-use yodel_proto::{ALPN, ClientMsg, PROTO_VERSION, ServerMsg, User, read_msg, write_msg};
+use yodel_proto::{
+    ALPN, ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, User, read_msg, write_msg,
+};
 use yodel_server::Server;
 
 /// A running server plus a client endpoint that trusts it.
@@ -57,7 +59,7 @@ impl TestServer {
         let reply = read_msg(&mut recv).await.unwrap();
         let client = Client {
             connection,
-            _send: send,
+            send,
             recv,
         };
         (client, reply)
@@ -66,11 +68,24 @@ impl TestServer {
 
 struct Client {
     connection: Connection,
-    _send: SendStream,
+    send: SendStream,
     recv: RecvStream,
 }
 
 impl Client {
+    async fn say(&mut self, text: &str) {
+        let msg = ClientMsg::Chat { text: text.into() };
+        write_msg(&mut self.send, &msg).await.unwrap();
+    }
+
+    /// Reads the next message, which must be chat. Returns the author and text.
+    async fn next_chat(&mut self) -> (u64, String) {
+        match self.next().await {
+            ServerMsg::Chat { from, text, .. } => (from, text),
+            other => panic!("expected Chat, got {other:?}"),
+        }
+    }
+
     async fn next(&mut self) -> ServerMsg {
         read_msg(&mut self.recv).await.unwrap().unwrap()
     }
@@ -209,4 +224,94 @@ async fn silent_clients_are_dropped() {
     let connection = server.connect().await;
     // The idle timeout would show up as `TimedOut` instead.
     assert_closed_by_server(connection.closed().await);
+}
+
+/// Two connected clients, with the join messages already consumed.
+async fn tim_and_nova(server: &TestServer) -> (Client, Client) {
+    let (mut tim, _) = server.greet(hello("tim")).await;
+    let (nova, _) = server.greet(hello("nova")).await;
+    assert!(matches!(tim.next().await, ServerMsg::UserJoined { .. }));
+    (tim, nova)
+}
+
+#[tokio::test]
+async fn chat_reaches_everyone_in_the_same_order() {
+    const EACH: usize = 50;
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+
+    for i in 0..EACH {
+        let (from_tim, from_nova) = (format!("t{i}"), format!("n{i}"));
+        tokio::join!(tim.say(&from_tim), nova.say(&from_nova));
+    }
+
+    let mut tim_saw = Vec::new();
+    let mut nova_saw = Vec::new();
+    for _ in 0..EACH * 2 {
+        tim_saw.push(tim.next_chat().await);
+        nova_saw.push(nova.next_chat().await);
+    }
+    assert_eq!(tim_saw, nova_saw);
+
+    // Each author's messages also arrive in the order they were sent.
+    for (id, prefix) in [(0, "t"), (1, "n")] {
+        let texts: Vec<_> = tim_saw.iter().filter(|(from, _)| *from == id).collect();
+        let expected: Vec<_> = (0..EACH).map(|i| (id, format!("{prefix}{i}"))).collect();
+        assert_eq!(texts, expected.iter().collect::<Vec<_>>());
+    }
+}
+
+#[tokio::test]
+async fn blank_chat_is_ignored() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    tim.say("").await;
+    tim.say("  \t ").await;
+    tim.say("hi").await;
+    assert_eq!(nova.next_chat().await, (0, "hi".to_string()));
+}
+
+#[tokio::test]
+async fn longest_chat_is_delivered_and_longer_drops_only_the_sender() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+
+    let longest = "x".repeat(MAX_CHAT_BYTES);
+    tim.say(&longest).await;
+    assert_eq!(nova.next_chat().await, (0, longest.clone()));
+
+    tim.say(&format!("{longest}x")).await;
+    assert_closed_by_server(tim.connection.closed().await);
+
+    nova.say("still here").await;
+    assert_eq!(nova.next_chat().await, (1, "still here".to_string()));
+}
+
+#[tokio::test]
+async fn second_hello_is_a_protocol_error() {
+    let server = TestServer::start();
+    let (mut tim, _) = server.greet(hello("tim")).await;
+    write_msg(&mut tim.send, &hello("tim")).await.unwrap();
+    assert_closed_by_server(tim.connection.closed().await);
+}
+
+#[tokio::test]
+async fn a_client_that_stops_reading_is_dropped() {
+    let server = TestServer::start();
+    let (mut tim, nova) = tim_and_nova(&server).await;
+
+    // Nova never reads. Her QUIC buffers fill up first, then her queue.
+    let text = "x".repeat(MAX_CHAT_BYTES);
+    for _ in 0..1000 {
+        tim.say(&text).await;
+        tim.next_chat().await;
+        if nova.connection.close_reason().is_some() {
+            break;
+        }
+    }
+    let reason = nova.connection.close_reason();
+    assert_closed_by_server(reason.expect("nova should have been dropped"));
+
+    tim.say("still here").await;
+    assert_eq!(tim.next_chat().await.1, "still here");
 }

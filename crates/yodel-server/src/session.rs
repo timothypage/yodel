@@ -5,11 +5,13 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use quinn::{Connection, Incoming, RecvStream, SendStream, VarInt};
 use tokio::{sync::mpsc, time::timeout};
 use tracing::{debug, info};
-use yodel_proto::{ClientMsg, PROTO_VERSION, ServerMsg, read_msg, validate_nickname, write_msg};
+use yodel_proto::{
+    ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, read_msg, validate_nickname, write_msg,
+};
 
 use crate::state::{Joined, ServerState};
 
@@ -19,7 +21,8 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to wait for a client to acknowledge a `Rejected` before closing.
 const REJECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// QUIC application close codes.
+/// QUIC application close codes. See also `CLOSE_TOO_SLOW` in `state`.
+const CLOSE_NORMAL: VarInt = VarInt::from_u32(0);
 const CLOSE_REJECTED: VarInt = VarInt::from_u32(1);
 const CLOSE_PROTOCOL_ERROR: VarInt = VarInt::from_u32(2);
 
@@ -30,9 +33,7 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
     let hello = timeout(HELLO_TIMEOUT, receive_hello(&connection))
         .await
         .unwrap_or_else(|_| bail!("no Hello within {HELLO_TIMEOUT:?}"));
-    // `_recv` is unused for now, but dropping it would tell the client to stop
-    // sending.
-    let (send, _recv, hello) = match hello {
+    let (send, recv, hello) = match hello {
         Ok(hello) => hello,
         Err(e) => {
             connection.close(CLOSE_PROTOCOL_ERROR, b"expected Hello");
@@ -52,21 +53,48 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
         user_id,
         users,
         outgoing,
-    } = state.lock().unwrap().join(nickname.clone());
+    } = state
+        .lock()
+        .unwrap()
+        .join(nickname.clone(), connection.clone());
     info!(user_id, nickname, "joined");
 
     let welcome = ServerMsg::Welcome { user_id, users };
     let result = tokio::select! {
-        result = write_loop(send, welcome, outgoing) => result,
+        // Checked first, so that an ordinary disconnect isn't reported as a
+        // failed read or write.
+        biased;
         reason = connection.closed() => {
             debug!("connection ended: {reason}");
             Ok(())
         }
+        result = read_loop(recv, &state, user_id) => result,
+        result = write_loop(send, welcome, outgoing) => result,
     };
 
     state.lock().unwrap().leave(user_id);
     info!(user_id, nickname, "left");
+    match &result {
+        Ok(()) => connection.close(CLOSE_NORMAL, b""),
+        Err(e) => connection.close(CLOSE_PROTOCOL_ERROR, e.to_string().as_bytes()),
+    }
     result
+}
+
+/// Handles messages from the client until it finishes the stream.
+async fn read_loop(mut recv: RecvStream, state: &Mutex<ServerState>, user_id: u64) -> Result<()> {
+    while let Some(msg) = read_msg(&mut recv).await? {
+        match msg {
+            ClientMsg::Chat { text } => {
+                ensure!(text.len() <= MAX_CHAT_BYTES, "chat message is too long");
+                if !text.trim().is_empty() {
+                    state.lock().unwrap().chat(user_id, text);
+                }
+            }
+            ClientMsg::Hello { .. } => bail!("unexpected second Hello"),
+        }
+    }
+    Ok(())
 }
 
 /// Sends `Welcome`, then everything queued for this client. Broadcasts that
@@ -80,7 +108,7 @@ async fn write_loop(
     while let Some(msg) = outgoing.recv().await {
         write_msg(&mut send, &msg).await?;
     }
-    bail!("client is too slow: its outgoing queue filled up")
+    Ok(())
 }
 
 struct Hello {

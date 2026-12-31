@@ -77,13 +77,13 @@ the first message the new client receives.
 
 ## 5. Chat end to end
 
-- [ ] Server: split each session into a read loop and a write loop fed by a bounded `mpsc` (256)
-- [ ] Server: on `Chat`, stamp the time and `try_send` to every session; never `.await` while holding the lock
-- [ ] Server: a full queue means the client is too slow, so disconnect it
-- [ ] Server: ignore empty messages; a second `Hello` is a protocol error
-- [ ] Client: stdin lines → `Chat`; keep an `id → nickname` map from the roster and joins/leaves
-- [ ] Client: print `[14:02:11] tim: hello` in local time; strip control characters so peers can't send terminal escapes
-- [ ] Integration test: two clients exchange messages and see the same order
+- [x] Server: split each session into a read loop and a write loop fed by a bounded `mpsc` (256)
+- [x] Server: on `Chat`, stamp the time and `try_send` to every session; never `.await` while holding the lock
+- [x] Server: a full queue means the client is too slow, so disconnect it
+- [x] Server: ignore empty messages; a second `Hello` is a protocol error
+- [x] Client: stdin lines → `Chat`; keep an `id → nickname` map from the roster and joins/leaves
+- [x] Client: print `[14:02:11] tim: hello` in local time; strip control characters so peers can't send terminal escapes
+- [x] Integration test: two clients exchange messages and see the same order
 
 `read_msg` is not cancellation-safe: used directly in a `tokio::select!` loop it
 can lose half a frame. Give reads their own task. Local time also needs a crate
@@ -105,10 +105,10 @@ not in the DESIGN.md list (`jiff` or `chrono`).
 ## 7. Edge cases
 
 - [ ] Nickname collisions: `tim`, `tim-2`, `tim-3`; truncate the base so the result fits 32 chars
-- [ ] Test: wrong `PROTO_VERSION` gets a readable `Rejected`
-- [ ] Test: an oversized or garbage frame drops only that client
-- [ ] Client: over-long input shows an error instead of disconnecting
-- [ ] Cap chat text below the frame limit, since `ServerMsg::Chat` adds fields and a maximum-size incoming message might not fit when rebroadcast
+- [x] Test: wrong `PROTO_VERSION` gets a readable `Rejected`
+- [x] Test: an oversized or garbage frame drops only that client
+- [x] Client: over-long input shows an error instead of disconnecting
+- [x] Cap chat text below the frame limit, since `ServerMsg::Chat` adds fields and a maximum-size incoming message might not fit when rebroadcast
 
 **Done when:** all of the above are covered by tests.
 
