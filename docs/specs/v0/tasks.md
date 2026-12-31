@@ -1,6 +1,6 @@
 # Yodel v0 Tasks
 
-Goal: two terminals chatting over QUIC. Spec: [DESIGN.md](./DESIGN.md), "v0 Spec".
+Goal: two terminals chatting over QUIC. Spec: [design.md](./design.md).
 
 Tasks run in order; each ends in something you can check and is roughly one commit.
 
