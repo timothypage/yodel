@@ -49,14 +49,14 @@ later versions can still decode enough to reject each other.
 
 ## 3. `yodel-server`: listen and handshake
 
-- [ ] `clap` args: `--listen`, default `0.0.0.0:5316`
-- [ ] `tracing-subscriber` with an env filter, default `info`
-- [ ] In-memory self-signed cert via `rcgen`; quinn config with ALPN and idle timeout
-- [ ] Accept loop: one task per connection; a failed connection is logged and never stops the loop
-- [ ] Accept the control stream and read `Hello`, with a timeout (~5s) so silent clients don't linger
-- [ ] Check version and nickname; reply `Welcome` or `Rejected`
-- [ ] After `Rejected`, finish the stream and wait for delivery before closing, or the client may never see the reason
-- [ ] `ServerState` and `SessionHandle`; register the session and log the join
+- [x] `clap` args: `--listen`, default `0.0.0.0:5316`
+- [x] `tracing-subscriber` with an env filter, default `info`
+- [x] In-memory self-signed cert via `rcgen`; quinn config with ALPN and idle timeout
+- [x] Accept loop: one task per connection; a failed connection is logged and never stops the loop
+- [x] Accept the control stream and read `Hello`, with a timeout (~5s) so silent clients don't linger
+- [x] Check version and nickname; reply `Welcome` or `Rejected`
+- [x] After `Rejected`, finish the stream and wait for delivery before closing, or the client may never see the reason
+- [x] `ServerState` and `SessionHandle`; register the session and log the join
 
 **Done when:** the server starts with no config, and a test client on loopback gets `Welcome`.
 
