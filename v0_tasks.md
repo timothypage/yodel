@@ -25,9 +25,9 @@ DESIGN.md was ambiguous or incomplete on these. It now reflects the answers belo
 
 ## 1. Workspace scaffolding
 
-- [ ] Root `Cargo.toml` with `resolver = "3"`, edition 2024, and shared `[workspace.dependencies]`
-- [ ] Create `yodel-proto` (lib), `yodel-server` (lib + thin bin), `yodel-cli` (bin)
-- [ ] Commit `Cargo.lock`
+- [x] Root `Cargo.toml` with `resolver = "3"`, edition 2024, and shared `[workspace.dependencies]`
+- [x] Create `yodel-proto` (lib), `yodel-server` (lib + thin bin), `yodel-cli` (bin)
+- [x] Commit `Cargo.lock`
 
 The server is a lib + bin so integration tests can start it in-process on port 0.
 
