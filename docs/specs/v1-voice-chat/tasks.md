@@ -16,12 +16,12 @@ don't depend on 1–4, so they can be done first if you want a break from audio.
 
 ## 1. Raw loopback
 
-- [ ] Create `yodel-audio` (lib); add `cpal` and `rtrb` to `[workspace.dependencies]`
-- [ ] Open the default input and output: 48 kHz, mono, `f32`, `BufferSize::Fixed(480)`
-- [ ] Errors name the device and the settings it refused
-- [ ] Callbacks only copy to or from an `rtrb` ring buffer; count overruns and underruns with atomics
-- [ ] An empty playback ring plays silence, never stale samples
-- [ ] `examples/loopback.rs`: mic → ring → thread → ring → speakers
+- [x] Create `yodel-audio` (lib); add `cpal` and `rtrb` to `[workspace.dependencies]`
+- [x] Open the default input and output: 48 kHz, mono, `f32`, `BufferSize::Fixed(480)`
+- [x] Errors name the device and the settings it refused
+- [x] Callbacks only copy to or from an `rtrb` ring buffer; count overruns and underruns with atomics
+- [x] An empty playback ring plays silence, never stale samples
+- [x] `examples/loopback.rs`: mic → ring → thread → ring → speakers
 
 Don't assume a callback always gets 480 samples; handle any length. Dropping a
 `cpal` stream stops it, so something must own both for as long as audio runs.
