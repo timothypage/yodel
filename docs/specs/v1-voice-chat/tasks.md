@@ -62,17 +62,17 @@ and speech always resumes after a stall.
 
 ## 4. `AudioEngine`
 
-- [ ] Audio thread: wake about every 5 ms, encode captured frames, keep 2 frames in the playback ring
-- [ ] `start`, `set_transmitting`, `receive`, `remove_speaker`, `stats`, as in the design
-- [ ] Mic off: send one last frame with `end: true`, then discard samples
-- [ ] Mic on: discard anything still in the capture ring and reset the encoder
-- [ ] `seq` keeps counting across mic toggles
-- [ ] One jitter buffer and decoder per speaker, created on their first frame
-- [ ] Mix by summing, then clamp to ±1.0
-- [ ] Report a device failure once through `on_error`
-- [ ] Dropping the engine stops the thread and closes the devices
-- [ ] Rebuild the loopback on `AudioEngine`, with `--loss <percent>`
-- [ ] Tests: mixing two speakers and clamping; encode → drop packets → jitter buffer → decode gives the right length
+- [x] Audio thread: wake about every 5 ms, encode captured frames, keep 2 frames in the playback ring
+- [x] `start`, `set_transmitting`, `receive`, `remove_speaker`, `stats`, as in the design
+- [x] Mic off: send one last frame with `end: true`, then discard samples
+- [x] Mic on: discard anything still in the capture ring and reset the encoder
+- [x] `seq` keeps counting across mic toggles
+- [x] One jitter buffer and decoder per speaker, created on their first frame
+- [x] Mix by summing, then clamp to ±1.0
+- [x] Report a device failure once through `on_error`
+- [x] Dropping the engine stops the thread and closes the devices
+- [x] Rebuild the loopback on `AudioEngine`, with `--loss <percent>`
+- [x] Tests: mixing two speakers and clamping; encode → drop packets → jitter buffer → decode gives the right length
 
 Keep the per-frame work (encode, mix) in functions that don't touch `cpal`, so
 the tests can call them directly.

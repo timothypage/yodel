@@ -1,19 +1,24 @@
-//! Plays your microphone back to you, by way of Opus. Wear headphones, or it will howl.
+//! Plays your microphone back to you through everything but the network. Wear
+//! headphones, or it will howl.
 //!
-//! cargo run -p yodel-audio --example loopback
+//! cargo run -p yodel-audio --example loopback -- --loss 5
 
 use std::{
-    sync::atomic::Ordering::Relaxed,
-    thread,
+    sync::{atomic::Ordering::Relaxed, mpsc},
     time::{Duration, Instant},
 };
 
 use anyhow::Result;
 use clap::Parser;
-use yodel_audio::{Decoder, Devices, Encoder, FRAME_SAMPLES};
+use yodel_audio::{AudioEngine, Encoder, FRAME_SAMPLES};
+
+const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Parser)]
 struct Args {
+    /// Percentage of frames to drop
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=100))]
+    loss: u32,
     /// Play silence instead of the microphone, to check for glitches without headphones
     #[arg(long)]
     mute: bool,
@@ -22,48 +27,65 @@ struct Args {
     seconds: Option<u64>,
 }
 
+enum Event {
+    Frame(yodel_audio::EncodedFrame),
+    Failed(anyhow::Error),
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
-    let mut encoder = Encoder::new()?;
-    let mut decoder = Decoder::new()?;
-    let mut devices = Devices::open()?;
+    let silence = Encoder::new()?.encode(&[0.0; FRAME_SAMPLES])?;
+
+    let (frames, events) = mpsc::channel();
+    let errors = frames.clone();
+    let engine = AudioEngine::start(
+        move |frame| drop(frames.send(Event::Frame(frame))),
+        move |e| drop(errors.send(Event::Failed(e))),
+    )?;
+    engine.set_transmitting(true);
     println!("Playing your microphone back to you. Press Ctrl-C to stop.");
 
     let start = Instant::now();
-    let mut next_report = Duration::from_secs(5);
-    let mut peak = 0.0f32;
+    let mut next_report = REPORT_INTERVAL;
     let mut opus_bytes = 0;
-    let mut frame = [0.0; FRAME_SAMPLES];
+    let mut random = 1u32;
     while args.seconds.is_none_or(|s| start.elapsed().as_secs() < s) {
-        while devices.capture.pop_entire_slice(&mut frame).is_ok() {
-            peak = frame.iter().fold(peak, |peak, s| peak.max(s.abs()));
-            let opus = encoder.encode(&frame)?;
-            opus_bytes += opus.len();
-            let mut decoded = decoder.decode(&opus)?;
-            if args.mute {
-                decoded.fill(0.0);
+        match events.recv_timeout(Duration::from_millis(100)) {
+            Ok(Event::Frame(mut frame)) => {
+                opus_bytes += frame.opus.len();
+                if args.mute {
+                    frame.opus.clone_from(&silence);
+                }
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if (random >> 16) % 100 >= args.loss {
+                    engine.receive(0, frame);
+                }
             }
-            // Anything that doesn't fit is lost, which only happens after a stall.
-            let _ = devices.playback.push_partial_slice(&decoded);
+            Ok(Event::Failed(e)) => return Err(e),
+            Err(_) => {} // nothing captured for a while
         }
-        if let Ok(e) = devices.errors.try_recv() {
-            return Err(e);
-        }
+
         if start.elapsed() >= next_report {
-            let c = &devices.counters;
-            println!(
-                "{:>4}s  mic peak {peak:.3}  opus {:.1} kbps  overruns {}  underruns {}  xruns {}",
+            let kbps = opus_bytes as f32 * 8.0 / 1000.0 / REPORT_INTERVAL.as_secs_f32();
+            let c = engine.counters();
+            print!(
+                "{:>4}s  {kbps:.1} kbps  overruns {}  underruns {}  xruns {}",
                 next_report.as_secs(),
-                opus_bytes as f32 * 8.0 / 5000.0,
                 c.overruns.load(Relaxed),
                 c.underruns.load(Relaxed),
                 c.xruns.load(Relaxed),
             );
-            next_report += Duration::from_secs(5);
-            peak = 0.0;
+            for s in engine.stats() {
+                let j = s.jitter;
+                print!(
+                    "  |  received {}  lost {}  late {}  skipped {}  depth {}",
+                    j.received, j.lost, j.late, j.skipped, j.depth
+                );
+            }
+            println!();
+            next_report += REPORT_INTERVAL;
             opus_bytes = 0;
         }
-        thread::sleep(Duration::from_millis(5));
     }
     Ok(())
 }

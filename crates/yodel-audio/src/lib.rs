@@ -1,14 +1,20 @@
-//! Yodel audio: sound card access and Opus for voice chat. No networking and no async.
+//! Yodel audio: microphone, speakers, and everything between them and the
+//! network. No networking and no async: Opus frames go in and out of
+//! [`AudioEngine`], and the caller moves them.
 //!
 //! All audio is 48 kHz mono `f32`.
 
 mod codec;
 mod devices;
+mod engine;
 mod jitter;
+mod mixer;
+mod sender;
 
-pub use codec::{Decoder, Encoder, Samples};
-pub use devices::{Counters, Devices};
-pub use jitter::{JitterBuffer, JitterStats, Pop};
+pub use codec::{Encoder, Samples};
+pub use devices::Counters;
+pub use engine::AudioEngine;
+pub use jitter::JitterStats;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 
@@ -23,4 +29,11 @@ pub struct EncodedFrame {
     /// Last frame before the mic went off.
     pub end: bool,
     pub opus: Vec<u8>,
+}
+
+/// How well we are hearing one speaker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeakerStats {
+    pub from: u64,
+    pub jitter: JitterStats,
 }

@@ -79,13 +79,13 @@ impl Decoder {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::f32::consts::TAU;
 
     use super::*;
 
     /// The `n`th frame of a steady 440 Hz tone.
-    fn tone(n: usize) -> Samples {
+    pub fn tone(n: usize) -> Samples {
         std::array::from_fn(|i| {
             let t = (n * FRAME_SAMPLES + i) as f32 / SAMPLE_RATE as f32;
             0.5 * (TAU * 440.0 * t).sin()
@@ -100,7 +100,7 @@ mod tests {
         })
     }
 
-    fn rms(samples: &Samples) -> f32 {
+    pub fn rms(samples: &Samples) -> f32 {
         (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
     }
 

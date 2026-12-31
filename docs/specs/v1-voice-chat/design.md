@@ -144,6 +144,8 @@ impl AudioEngine {
     pub fn receive(&self, from: u64, frame: EncodedFrame);
     pub fn remove_speaker(&self, from: u64);
     pub fn stats(&self) -> Vec<SpeakerStats>;
+    /// Overruns and underruns on this machine.
+    pub fn counters(&self) -> &Counters;
 }
 ```
 
