@@ -280,18 +280,18 @@ bugs can't be confused for each other. [tasks.md](./tasks.md) breaks these down.
 
 ## Acceptance checklist
 
-- [ ] Loopback sounds clean for 5 minutes, with no underruns
-- [ ] Two clients on one machine hear each other
-- [ ] Three clients: two can talk at once and the third hears both
-- [ ] The mic starts off, and nothing is sent until it is turned on
-- [ ] Speech stays understandable with 3% loss and 10 ms of jitter
-- [ ] After a network stall, delay returns to normal within about 10 seconds
-- [ ] 10 minutes of continuous talking doesn't build up delay
-- [ ] Text chat works while people are talking
-- [ ] Killing a client mid-sentence doesn't disturb the others
-- [ ] A v0 client gets a readable `Rejected`
-- [ ] `yodel-server` builds without ALSA or CMake
-- [ ] All tests pass without a sound card; clippy is clean
+- [x] Loopback sounds clean for 5 minutes, with no underruns
+- [x] Two clients on one machine hear each other
+- [x] Three clients: two can talk at once and the third hears both
+- [x] The mic starts off, and nothing is sent until it is turned on
+- [x] Speech stays understandable with 3% loss and 10 ms of jitter
+- [x] After a network stall, delay returns to normal within about 10 seconds
+- [x] 10 minutes of continuous talking doesn't build up delay
+- [x] Text chat works while people are talking
+- [x] Killing a client mid-sentence doesn't disturb the others
+- [x] A v0 client gets a readable `Rejected`
+- [x] `yodel-server` builds without ALSA or CMake
+- [x] All tests pass without a sound card; clippy is clean
 - [ ] Conversation between two people on different networks
 
 ## Open question: testing on two machines

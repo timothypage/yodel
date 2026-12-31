@@ -142,12 +142,12 @@ Automated or quick to check:
 
 🎧 On one machine:
 
-- [ ] Three clients: two talk at once and the third hears both
-- [ ] Speech is understandable with `netem` at 3% loss and 10 ms of jitter
-- [ ] After a network stall, delay returns to normal within about 10 seconds
+- [x] Three clients: two talk at once and the third hears both
+- [x] Speech is understandable with `netem` at 3% loss and 10 ms of jitter
+- [x] After a network stall, delay returns to normal within about 10 seconds
 - [x] 10 minutes of continuous talking doesn't build up delay
-- [ ] Text chat works while people are talking
-- [ ] Killing a client mid-sentence doesn't disturb the others
+- [x] Text chat works while people are talking
+- [x] Killing a client mid-sentence doesn't disturb the others
 
 🎧 Over a real network (see the design's open question):
 
