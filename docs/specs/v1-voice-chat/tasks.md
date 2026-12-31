@@ -92,12 +92,12 @@ version 0 is still rejected readably.
 
 ## 6. Server relay
 
-- [ ] Voice loop per session: `read_datagram` → decode → add `from` → send to everyone else
-- [ ] `ServerState::voice` sends to all sessions but the speaker's and ignores failed sends
-- [ ] A malformed datagram disconnects its sender with a protocol error
-- [ ] Set `datagram_send_buffer_size` to 4 KiB
-- [ ] Integration tests: two listeners receive it, the speaker doesn't, `from` is right, and a bad datagram drops only its sender
-- [ ] Integration test: chat still arrives while voice is flowing
+- [x] Voice loop per session: `read_datagram` → decode → add `from` → send to everyone else
+- [x] `ServerState::voice` sends to all sessions but the speaker's and ignores failed sends
+- [x] A malformed datagram disconnects its sender with a protocol error
+- [x] Set `datagram_send_buffer_size` to 4 KiB
+- [x] Integration tests: two listeners receive it, the speaker doesn't, `from` is right, and a bad datagram drops only its sender
+- [x] Integration test: chat still arrives while voice is flowing
 
 Datagrams can be lost even on loopback, so tests should send several and wait
 for one, not expect an exact count.

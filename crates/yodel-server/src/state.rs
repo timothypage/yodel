@@ -3,10 +3,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use anyhow::Result;
 use quinn::{Connection, VarInt};
 use tokio::sync::mpsc;
 use tracing::warn;
-use yodel_proto::{MAX_NICKNAME_CHARS, ServerMsg, User};
+use yodel_proto::{MAX_NICKNAME_CHARS, RelayedVoice, ServerMsg, User, VoiceFrame};
 
 /// How many messages may wait for one client before we give up on it.
 const QUEUE_SIZE: usize = 256;
@@ -96,6 +97,20 @@ impl ServerState {
             text,
             ts_unix_ms,
         });
+    }
+
+    /// Relays voice to everyone but the speaker. Never waits: if a listener's
+    /// network is behind, QUIC drops their oldest voice datagrams.
+    pub fn voice(&self, from: u64, frame: VoiceFrame) -> Result<()> {
+        let datagram = RelayedVoice { from, frame }.encode()?;
+        for (user_id, session) in &self.sessions {
+            if *user_id != from {
+                // Voice is disposable, and a dead connection is cleaned up by
+                // its own session.
+                let _ = session.connection.send_datagram(datagram.clone().into());
+            }
+        }
+        Ok(())
     }
 
     /// Queues a message for everyone without waiting. A client whose queue is

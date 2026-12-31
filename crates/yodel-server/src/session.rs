@@ -10,7 +10,8 @@ use quinn::{Connection, Incoming, RecvStream, SendStream, VarInt};
 use tokio::{sync::mpsc, time::timeout};
 use tracing::{debug, info};
 use yodel_proto::{
-    ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, read_msg, validate_nickname, write_msg,
+    ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, VoiceFrame, read_msg, validate_nickname,
+    write_msg,
 };
 
 use crate::state::{Joined, ServerState};
@@ -67,6 +68,7 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
             Ok(())
         }
         result = read_loop(recv, &state, user_id) => result,
+        result = voice_loop(&connection, &state, user_id) => result,
         result = write_loop(send, welcome, outgoing) => result,
     };
 
@@ -91,6 +93,19 @@ async fn read_loop(mut recv: RecvStream, state: &Mutex<ServerState>, user_id: u6
             }
             ClientMsg::Hello { .. } => bail!("unexpected second Hello"),
         }
+    }
+    Ok(())
+}
+
+/// Relays voice from the client until the connection ends.
+async fn voice_loop(
+    connection: &Connection,
+    state: &Mutex<ServerState>,
+    user_id: u64,
+) -> Result<()> {
+    while let Ok(datagram) = connection.read_datagram().await {
+        let frame = VoiceFrame::decode(&datagram)?;
+        state.lock().unwrap().voice(user_id, frame)?;
     }
     Ok(())
 }

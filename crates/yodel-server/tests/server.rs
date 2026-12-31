@@ -6,7 +6,8 @@ use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream};
 use tokio::{sync::oneshot, task::JoinHandle};
 use yodel_proto::{
-    ALPN, ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, User, read_msg, write_msg,
+    ALPN, ClientMsg, MAX_CHAT_BYTES, MAX_OPUS_BYTES, PROTO_VERSION, RelayedVoice, ServerMsg, User,
+    VoiceFrame, read_msg, write_msg,
 };
 use yodel_server::Server;
 
@@ -92,6 +93,19 @@ impl Client {
             ServerMsg::Chat { from, text, .. } => (from, text),
             other => panic!("expected Chat, got {other:?}"),
         }
+    }
+
+    fn speak(&self, seq: u32, opus: &[u8]) {
+        let end = false;
+        let datagram = VoiceFrame { seq, end, opus }.encode().unwrap();
+        self.connection.send_datagram(datagram.into()).unwrap();
+    }
+
+    /// Waits for a voice datagram. Returns the speaker, `seq`, and audio.
+    async fn hear(&self) -> (u64, u32, Vec<u8>) {
+        let datagram = self.connection.read_datagram().await.unwrap();
+        let RelayedVoice { from, frame } = RelayedVoice::decode(&datagram).unwrap();
+        (from, frame.seq, frame.opus.to_vec())
     }
 
     async fn next(&mut self) -> ServerMsg {
@@ -184,12 +198,16 @@ async fn simultaneous_joiners_each_see_everyone_once() {
 #[tokio::test]
 async fn bad_hellos_get_a_readable_rejection() {
     let server = TestServer::start();
-    let wrong_version = ClientMsg::Hello {
-        proto_version: PROTO_VERSION + 1,
+    let version = |proto_version| ClientMsg::Hello {
+        proto_version,
         nickname: "tim".into(),
     };
 
-    for (msg, expected) in [(wrong_version, "version"), (hello("  "), "empty")] {
+    for (msg, expected) in [
+        (version(0), "server uses 1, client uses 0"),
+        (version(PROTO_VERSION + 1), "version"),
+        (hello("  "), "empty"),
+    ] {
         let (mut client, reply) = server.greet(msg).await;
         let Some(ServerMsg::Rejected { reason }) = reply else {
             panic!("expected Rejected, got {reply:?}");
@@ -398,4 +416,120 @@ async fn taken_nicknames_are_numbered_and_reused() {
     assert_eq!(first.next().await, ServerMsg::UserLeft { user_id: 1 });
     let (_fourth, name) = join_as_tim(&server).await;
     assert_eq!(name, "tim-2");
+}
+
+// Datagrams can be lost even on loopback, so these tests send voice repeatedly
+// and never expect an exact count.
+
+const SPEECH_INTERVAL: Duration = Duration::from_millis(5);
+
+/// Speaks until dropped. The audio is the low byte of `seq`, repeated.
+async fn keep_speaking(client: &Client) {
+    for seq in 0.. {
+        client.speak(seq, &[seq as u8; 80]);
+        tokio::time::sleep(SPEECH_INTERVAL).await;
+    }
+}
+
+#[tokio::test]
+async fn voice_reaches_everyone_but_the_speaker() {
+    let server = TestServer::start();
+    let (tim, nova) = tim_and_nova(&server).await;
+    let (max, _) = server.greet(hello("max")).await;
+
+    // Nova speaks, so that `from` isn't just the default 0.
+    let listen = async {
+        for listener in [&tim, &max] {
+            for _ in 0..10 {
+                let (from, seq, opus) = listener.hear().await;
+                assert_eq!(from, 1);
+                assert_eq!(opus, [seq as u8; 80]);
+            }
+        }
+    };
+    tokio::select! {
+        () = listen => {}
+        () = keep_speaking(&nova) => {}
+        (from, ..) = nova.hear() => panic!("nova heard {from}"),
+    }
+
+    // Anything on its way back to Nova would have arrived by now.
+    let echo = tokio::time::timeout(Duration::from_millis(200), nova.hear()).await;
+    assert!(echo.is_err(), "{echo:?}");
+}
+
+#[tokio::test]
+async fn the_largest_voice_frame_is_relayed() {
+    let server = TestServer::start();
+    let (tim, nova) = tim_and_nova(&server).await;
+    let largest = [0xab; MAX_OPUS_BYTES];
+    let speak = async {
+        loop {
+            tim.speak(u32::MAX, &largest);
+            tokio::time::sleep(SPEECH_INTERVAL).await;
+        }
+    };
+    tokio::select! {
+        heard = nova.hear() => assert_eq!(heard, (0, u32::MAX, largest.to_vec())),
+        () = speak => {}
+    }
+}
+
+#[tokio::test]
+async fn a_bad_voice_datagram_drops_only_its_sender() {
+    let server = TestServer::start();
+    let (mut tim, _) = server.greet(hello("tim")).await;
+    let (max, _) = server.greet(hello("max")).await;
+    assert!(matches!(tim.next().await, ServerMsg::UserJoined { .. }));
+
+    // `VoiceFrame` refuses to encode this, so build it by hand: seq 0, not the
+    // end, and 501 bytes of audio.
+    let mut oversized = vec![0, 0, 0xf5, 0x03];
+    oversized.extend([0; MAX_OPUS_BYTES + 1]);
+
+    for (bad, reason) in [(vec![0xff; 64], "decode"), (oversized, "too large")] {
+        let (nova, reply) = server.greet(hello("nova")).await;
+        let Some(ServerMsg::Welcome { user_id, .. }) = reply else {
+            panic!("expected Welcome, got {reply:?}");
+        };
+        assert!(matches!(tim.next().await, ServerMsg::UserJoined { .. }));
+
+        let speak = async {
+            // Fails once the server has hung up.
+            while nova.connection.send_datagram(bad.clone().into()).is_ok() {
+                tokio::time::sleep(SPEECH_INTERVAL).await;
+            }
+        };
+        let (closed, ()) = tokio::join!(nova.connection.closed(), speak);
+        assert!(closed.to_string().contains(reason), "{closed}");
+        assert_eq!(tim.next().await, ServerMsg::UserLeft { user_id });
+    }
+
+    // The others can still talk.
+    tokio::select! {
+        (from, ..) = tim.hear() => assert_eq!(from, 1),
+        () = keep_speaking(&max) => {}
+    }
+}
+
+#[tokio::test]
+async fn chat_works_while_people_are_talking() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    // `keep_speaking` borrows the whole client, so a third person talks.
+    let (max, _) = server.greet(hello("max")).await;
+    assert!(matches!(tim.next().await, ServerMsg::UserJoined { .. }));
+    assert!(matches!(nova.next().await, ServerMsg::UserJoined { .. }));
+
+    let chat = async {
+        for i in 0..20 {
+            assert_eq!(nova.hear().await.0, 2);
+            tim.say(&format!("t{i}")).await;
+            assert_eq!(nova.next_chat().await, (0, format!("t{i}")));
+        }
+    };
+    tokio::select! {
+        () = chat => {}
+        () = keep_speaking(&max) => {}
+    }
 }

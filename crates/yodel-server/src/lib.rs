@@ -16,6 +16,7 @@ use quinn::{Endpoint, TransportConfig, VarInt};
 use rustls::pki_types::CertificateDer;
 use tokio::time::timeout;
 use tracing::{Instrument, info, info_span};
+use yodel_proto::DATAGRAM_SEND_BUFFER_BYTES;
 
 use state::ServerState;
 
@@ -99,8 +100,9 @@ fn transport_config() -> Result<TransportConfig> {
     let mut transport = TransportConfig::default();
     transport
         .max_idle_timeout(Some(IDLE_TIMEOUT.try_into()?))
-        // v0 clients open exactly one stream: the control stream.
+        // Clients open exactly one stream: the control stream.
         .max_concurrent_bidi_streams(1u8.into())
-        .max_concurrent_uni_streams(0u8.into());
+        .max_concurrent_uni_streams(0u8.into())
+        .datagram_send_buffer_size(DATAGRAM_SEND_BUFFER_BYTES);
     Ok(transport)
 }
