@@ -183,6 +183,7 @@ One per speaker. It is a plain data structure with no clock, threads, or audio:
 | Next frame is missing, later ones are here | It was lost: conceal it and move on |
 | Buffer is empty | It may just be late: conceal, but **don't** move on |
 | 5 conceals in a row with an empty buffer | Treat it as the end of speech (covers a lost `end`) |
+| 5 conceals in a row, but later frames are here | Jump to the first of them. Honest senders never leave such a gap; without this, one bogus `seq` could mean hours of concealing |
 | Frame marked `end` was played | Go idle; buffer again next time |
 | Frame is a duplicate or at/before the last one played | Drop it |
 | Buffer has never dipped below 5 frames in the last 2 s | Skip one frame to win back delay |

@@ -44,16 +44,16 @@ Don't assume a callback always gets 480 samples; handle any length. Dropping a
 A plain data structure: no clock, threads, or audio. This is the trickiest part
 of v1, so it gets its own commit and the most tests.
 
-- [ ] `push(frame)` and `pop() -> Play(frame) | Conceal | Idle`
-- [ ] Start of speech: wait for 3 frames, 3 pops, or `end`; start at the lowest `seq`
-- [ ] Missing frame with later ones waiting: conceal and move on
-- [ ] Empty buffer: conceal without moving on; go idle after 5 in a row
-- [ ] Go idle after playing the `end` frame
-- [ ] Drop duplicates and frames at or before the last one played, including across a pause
-- [ ] Win back delay: skip one frame if depth stayed at 5 or more for 2 s; above 10 frames, keep the newest 3
-- [ ] Counters: received, lost, late, skipped, current depth
-- [ ] One unit test per row of the design's behavior table
-- [ ] Seeded simulation with loss, reordering, delay spikes, and clock drift
+- [x] `push(frame)` and `pop() -> Play(frame) | Conceal | Idle`
+- [x] Start of speech: wait for 3 frames, 3 pops, or `end`; start at the lowest `seq`
+- [x] Missing frame with later ones waiting: conceal and move on
+- [x] Empty buffer: conceal without moving on; go idle after 5 in a row
+- [x] Go idle after playing the `end` frame
+- [x] Drop duplicates and frames at or before the last one played, including across a pause
+- [x] Win back delay: skip one frame if depth stayed at 5 or more for 2 s; above 10 frames, keep the newest 3
+- [x] Counters: received, lost, late, skipped, current depth
+- [x] One unit test per row of the design's behavior table
+- [x] Seeded simulation with loss, reordering, delay spikes, and clock drift
 
 In the simulation, assert that depth stays bounded, `seq` never goes backwards,
 and speech always resumes after a stall.
