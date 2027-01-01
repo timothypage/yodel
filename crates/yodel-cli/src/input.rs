@@ -6,6 +6,7 @@ pub const HELP: &str = "\
 * /channels       list the channels, and who is in them
 * /join NAME      move to a channel
 * /create NAME    create a channel
+* /history        show earlier messages
 * /help           show this
 * //text          send /text as chat
 * empty line      turn the mic on or off";
@@ -17,6 +18,8 @@ pub enum Input<'a> {
     Channels,
     Join(String),
     Create(String),
+    /// Show earlier messages.
+    History,
     Help,
     /// Only spaces.
     Nothing,
@@ -47,10 +50,11 @@ pub fn parse(line: &str) -> Input<'_> {
     };
     match (name, argument) {
         ("channels", "") => Input::Channels,
+        ("history", "") => Input::History,
         ("help", "") => Input::Help,
         ("join", channel) if !channel.is_empty() => with_channel(channel, Input::Join),
         ("create", channel) if !channel.is_empty() => with_channel(channel, Input::Create),
-        ("channels" | "help", _) => Input::Invalid(format!("usage: /{name}")),
+        ("channels" | "history" | "help", _) => Input::Invalid(format!("usage: /{name}")),
         ("join" | "create", _) => Input::Invalid(format!("usage: /{name} NAME")),
         _ => Input::Invalid(format!(
             "unknown command /{name} (see /help, or start with // to send it as chat)"
@@ -93,6 +97,7 @@ mod tests {
     #[test]
     fn commands() {
         assert_eq!(parse("/channels"), Input::Channels);
+        assert_eq!(parse("/history"), Input::History);
         assert_eq!(parse(" /help "), Input::Help);
         for line in ["/join chess", "/join   #Chess ", "/join\tCHESS"] {
             assert_eq!(parse(line), Input::Join("chess".into()), "{line}");
@@ -111,6 +116,7 @@ mod tests {
             ("/join", "usage: /join NAME"),
             ("/create  ", "usage: /create NAME"),
             ("/channels please", "usage: /channels"),
+            ("/history 50", "usage: /history"),
             ("/create two words", "spaces"),
             ("/join #", "empty"),
         ] {

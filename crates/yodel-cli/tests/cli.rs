@@ -1,13 +1,14 @@
 //! Runs the real client program against an in-process server.
 #![cfg(unix)] // for signals
 
-use std::{net::Ipv4Addr, process::Stdio, time::Duration};
+use std::{net::Ipv4Addr, path::Path, process::Stdio, time::Duration};
 
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::oneshot,
+    task::JoinHandle,
     time::timeout,
 };
 use yodel_server::Server;
@@ -17,17 +18,26 @@ const PROMPT: Duration = Duration::from_secs(4);
 
 fn start_server() -> (String, oneshot::Sender<()>) {
     let data_dir = TempDir::new().unwrap();
-    let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into(), data_dir.path()).unwrap();
-    let addr = server.local_addr().unwrap().to_string();
-    let (stop, stopped) = oneshot::channel();
+    let (addr, stop, running) = start_server_in(data_dir.path());
     tokio::spawn(async move {
         let _data_dir = data_dir; // deleted once the server stops
+        let _ = running.await;
+    });
+    (addr, stop)
+}
+
+/// The task ends once the server has stopped and closed its database.
+fn start_server_in(data_dir: &Path) -> (String, oneshot::Sender<()>, JoinHandle<()>) {
+    let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into(), data_dir).unwrap();
+    let addr = server.local_addr().unwrap().to_string();
+    let (stop, stopped) = oneshot::channel();
+    let running = tokio::spawn(async move {
         let stopped = async {
             let _ = stopped.await;
         };
         server.run(stopped).await;
     });
-    (addr, stop)
+    (addr, stop, running)
 }
 
 struct Cli {
@@ -76,12 +86,18 @@ impl Cli {
         }
     }
 
+    /// Returns the next line. Skips day lines, or tests would fail at midnight.
     async fn line(&mut self, limit: Duration) -> String {
-        timeout(limit, self.lines.next_line())
-            .await
-            .expect("no output in time")
-            .unwrap()
-            .expect("client exited")
+        loop {
+            let line = timeout(limit, self.lines.next_line())
+                .await
+                .expect("no output in time")
+                .unwrap()
+                .expect("client exited");
+            if !line.starts_with("--- ") {
+                return line;
+            }
+        }
     }
 
     fn signal(&self, signal: &str) {
@@ -170,10 +186,49 @@ async fn channels_are_separate_conversations() {
     assert!(lines.contains(&"* #chess: nova".to_string()));
     assert!(lines.iter().any(|l| l.ends_with("] tim: in lobby")));
 
-    // Neither saw the other's message in between.
+    // Neither saw the other's message in between. Tim gets Nova's on arriving.
     tim.type_line("/join chess\nhi").await;
-    tim.expect(&["* you are in #chess", "tim: hi"]).await;
+    tim.expect(&["* you are in #chess", "nova: in chess", "tim: hi"])
+        .await;
     nova.expect(&["* tim moved to #chess", "tim: hi"]).await;
+}
+
+#[tokio::test]
+async fn earlier_chat_is_shown_after_a_server_restart() {
+    let data_dir = TempDir::new().unwrap();
+    let (addr, stop, running) = start_server_in(data_dir.path());
+    let mut tim = Cli::join("tim", &addr).await;
+    tim.type_line("/create chess").await;
+    tim.expect(&["* new channel #chess"]).await;
+    for i in 0..25 {
+        tim.type_line(&format!("m{i}")).await;
+    }
+    for i in 0..25 {
+        tim.expect(&[&format!("tim: m{i}")]).await;
+    }
+    stop.send(()).unwrap();
+    running.await.unwrap();
+
+    let (addr, _stop, _running) = start_server_in(data_dir.path());
+    let mut nova = Cli::join("nova", &addr).await;
+    for i in 5..25 {
+        nova.expect(&[&format!("tim: m{i}")]).await;
+    }
+    nova.type_line("/history").await;
+    for i in 0..5 {
+        nova.expect(&[&format!("tim: m{i}")]).await;
+    }
+    nova.type_line("/history").await;
+    nova.expect(&["* there are no earlier messages"]).await;
+
+    // Moving there and back at once shows the lobby's history only once.
+    nova.type_line("/join chess\n/join lobby\nback").await;
+    nova.expect(&["* you are in #chess", "* you are in #lobby"])
+        .await;
+    for i in 5..25 {
+        nova.expect(&[&format!("tim: m{i}")]).await;
+    }
+    nova.expect(&["nova: back"]).await;
 }
 
 #[tokio::test]

@@ -68,7 +68,8 @@ pub enum ServerMsg {
     ChannelCreated {
         channel: Channel,
     },
-    /// Reply to `GetHistory`.
+    /// Reply to `GetHistory`. Each request gets exactly one, in order. If it
+    /// failed, this follows an `Error`, with no messages and `more` set.
     History {
         channel_id: u64,
         /// Oldest first.

@@ -164,7 +164,9 @@ handled after every message queued before it.
   disconnects midway, the channel must not exist only on disk. The unique constraint
   settles two people creating the same name at once.
 - **History:** the session's read loop waits for the answer, then queues it for
-  the client. So each client has at most one history request running.
+  the client. So each client has at most one history request running. If reading
+  fails, the client gets `Error` and then an empty page with `more` set, so that
+  every request still has exactly one answer and can be retried.
 - **Shutdown:** after disconnecting everyone, finish the queue and close the
   database, waiting up to 5 seconds.
 

@@ -132,7 +132,14 @@ async fn read_loop(
                     Err(e) => {
                         error!("failed to read history: {e:#}");
                         let reason = "the server couldn't read the history".to_string();
-                        ServerMsg::Error { reason }
+                        let error = ServerMsg::Error { reason };
+                        state.lock().unwrap().send_to(user_id, error);
+                        // The client counts on getting a page for each request.
+                        ServerMsg::History {
+                            channel_id,
+                            messages: Vec::new(),
+                            more: true,
+                        }
                     }
                 };
                 state.lock().unwrap().send_to(user_id, reply);

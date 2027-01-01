@@ -1,4 +1,5 @@
 mod addr;
+mod history;
 mod input;
 mod net;
 mod roster;
@@ -19,6 +20,7 @@ use tokio::{sync::mpsc, time::timeout};
 use yodel_proto::{ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, read_msg, write_msg};
 
 use addr::ServerAddr;
+use history::History;
 use input::Input;
 use roster::Roster;
 use screen::{Screen, sanitize};
@@ -112,9 +114,9 @@ fn interrupted() -> Result<impl Future<Output = ()>> {
 /// Chats and talks until the server goes away or input ends (Ctrl-D).
 async fn run(
     connection: &Connection,
-    send: SendStream,
+    mut send: SendStream,
     mut recv: RecvStream,
-    screen: Screen,
+    mut screen: Screen,
     voice: Arc<Voice>,
     roster: &Mutex<Roster>,
 ) -> Result<()> {
@@ -128,10 +130,16 @@ async fn run(
         async move { voice.receive(&connection).await }
     });
 
+    let mut history = History::default();
+    let request = history.enter(roster.lock().unwrap().channel_id());
+    let history = Mutex::new(history);
+    // If this fails, `print_messages` reports why.
+    let _ = write_msg(&mut send, &request).await;
+
     tokio::select! {
-        result = print_messages(&mut recv, &screen, &voice, roster, connection) => result,
+        result = print_messages(&mut recv, &mut screen, &voice, roster, &history, connection) => result,
         () = async {
-            handle_input(send, read_stdin(), &voice, roster).await;
+            handle_input(send, read_stdin(), &voice, roster, &history).await;
             voice.mute();
             // The server hangs up once it has read everything we sent, which
             // ends `print_messages`. Closing sooner could lose messages.
@@ -143,19 +151,26 @@ async fn run(
 /// Prints messages until the connection ends. An ordinary goodbye is `Ok`.
 async fn print_messages(
     recv: &mut RecvStream,
-    screen: &Screen,
+    screen: &mut Screen,
     voice: &Voice,
     roster: &Mutex<Roster>,
+    history: &Mutex<History>,
     connection: &Connection,
 ) -> Result<()> {
     let ended = loop {
         match read_msg(recv).await {
+            Ok(Some(ServerMsg::Chat { message })) => {
+                let message = history.lock().unwrap().live(message);
+                print_lines(screen.chat(message));
+            }
+            Ok(Some(ServerMsg::History { messages, more, .. })) => {
+                let messages = history.lock().unwrap().page(messages, more);
+                print_lines(screen.chat(messages));
+            }
             Ok(Some(msg)) => {
                 let line = screen.render(&msg, &roster.lock().unwrap());
                 voice.observe(&msg);
-                if let Some(line) = line {
-                    println!("{line}");
-                }
+                print_lines(line);
             }
             Ok(None) => break Ok(()),
             Err(e) => break Err(e),
@@ -174,6 +189,12 @@ async fn print_messages(
         Ok(other) => bail!("disconnected: {other}"),
         // Still connected, so the server sent something we couldn't read.
         Err(_) => ended,
+    }
+}
+
+fn print_lines(lines: impl IntoIterator<Item = String>) {
+    for line in lines {
+        println!("{line}");
     }
 }
 
@@ -211,72 +232,89 @@ async fn handle_input(
     mut lines: mpsc::Receiver<String>,
     voice: &Voice,
     roster: &Mutex<Roster>,
+    history: &Mutex<History>,
 ) {
     while let Some(line) = lines.recv().await {
-        let msg = match input::parse(&line) {
+        let msgs = match input::parse(&line) {
             Input::Chat(text) if text.len() > MAX_CHAT_BYTES => {
                 eprintln!("* not sent: message is longer than {MAX_CHAT_BYTES} bytes");
-                None
+                vec![]
             }
-            Input::Chat(text) => Some(ClientMsg::Chat {
+            Input::Chat(text) => vec![ClientMsg::Chat {
                 channel_id: roster.lock().unwrap().channel_id(),
                 text: text.to_string(),
-            }),
+            }],
             Input::ToggleMic => {
                 if let Some(line) = voice.toggle_mic() {
                     println!("{line}");
                 }
-                None
+                vec![]
             }
             Input::Channels => {
                 let list = roster.lock().unwrap().list();
                 println!("{list}");
-                None
+                vec![]
             }
-            Input::Join(name) => join(&name, voice, roster),
-            Input::Create(name) => Some(ClientMsg::CreateChannel { name }),
+            Input::Join(name) => join(&name, voice, roster, history),
+            Input::Create(name) => vec![ClientMsg::CreateChannel { name }],
+            Input::History => {
+                let request = history.lock().unwrap().older();
+                match request {
+                    Ok(request) => vec![request],
+                    Err(reason) => {
+                        println!("* {reason}");
+                        vec![]
+                    }
+                }
+            }
             Input::Help => {
                 println!("{}", input::HELP);
-                None
+                vec![]
             }
-            Input::Nothing => None,
+            Input::Nothing => vec![],
             Input::Invalid(reason) => {
                 eprintln!("* {}", sanitize(&reason));
-                None
+                vec![]
             }
         };
-        if let Some(msg) = msg
-            && write_msg(&mut send, &msg).await.is_err()
-        {
-            return;
+        for msg in msgs {
+            if write_msg(&mut send, &msg).await.is_err() {
+                return;
+            }
         }
     }
     let _ = send.finish();
 }
 
-/// Moves us to a channel, and returns the request to send. We don't wait for the
+/// Moves us to a channel, and returns the requests to send. We don't wait for the
 /// server to confirm, so that a line typed right after this goes to the new
 /// channel.
-fn join(name: &str, voice: &Voice, roster: &Mutex<Roster>) -> Option<ClientMsg> {
+fn join(
+    name: &str,
+    voice: &Voice,
+    roster: &Mutex<Roster>,
+    history: &Mutex<History>,
+) -> Vec<ClientMsg> {
     let (found, current) = {
         let roster = roster.lock().unwrap();
         (roster.find_channel(name), roster.channel_id())
     };
     let Some(channel_id) = found else {
         eprintln!("* there is no #{name} (see /channels, or /create it)");
-        return None;
+        return vec![];
     };
     if channel_id == current {
         println!("* you are already in #{name}");
-        return None;
+        return vec![];
     }
     // Before moving, so that nobody there hears us by accident.
     if voice.mute() {
         println!("* mic off");
     }
     voice.move_to(channel_id);
+    let request = history.lock().unwrap().enter(channel_id);
     println!("* you are in #{name}");
-    Some(ClientMsg::Join { channel_id })
+    vec![ClientMsg::Join { channel_id }, request]
 }
 
 /// Returns everyone present, including us, and the channels.

@@ -1,26 +1,28 @@
 //! Turns server messages into lines of terminal output.
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use yodel_proto::{Message, ServerMsg};
 
 use crate::roster::Roster;
 
 pub struct Screen {
     time_zone: TimeZone,
+    /// The day of the last chat message printed.
+    day: Option<Date>,
 }
 
 impl Screen {
     pub fn new(time_zone: TimeZone) -> Self {
-        Self { time_zone }
+        Self {
+            time_zone,
+            day: None,
+        }
     }
 
     /// Returns the line to print, if the message calls for one. `roster` must
     /// not have taken in the message yet, or we couldn't name who just left.
     pub fn render(&self, msg: &ServerMsg, roster: &Roster) -> Option<String> {
         match msg {
-            ServerMsg::Chat { message } => {
-                (message.channel_id == roster.channel_id()).then(|| self.chat(message))
-            }
             ServerMsg::UserJoined { user } => {
                 Some(format!("* {} joined", sanitize(&user.nickname)))
             }
@@ -41,32 +43,42 @@ impl Screen {
                 Some(format!("* new channel #{}", sanitize(&channel.name)))
             }
             ServerMsg::Error { reason } => Some(format!("* {}", sanitize(reason))),
-            // Not requested yet.
-            ServerMsg::History { .. } => None,
+            // `History` picks what to show of these, and `chat` renders it.
+            ServerMsg::Chat { .. } | ServerMsg::History { .. } => None,
             // Only meaningful as the reply to Hello.
             ServerMsg::Welcome { .. } | ServerMsg::Rejected { .. } => None,
         }
     }
 
-    fn chat(&self, message: &Message) -> String {
-        format!(
-            "[{}] {}: {}",
-            self.clock(message.ts_unix_ms),
-            sanitize(&message.author),
-            sanitize(&message.text)
-        )
+    /// Returns the lines for these chat messages, with a day line wherever the
+    /// date differs from that of the message printed before.
+    pub fn chat(&mut self, messages: impl IntoIterator<Item = Message>) -> Vec<String> {
+        let mut lines = Vec::new();
+        for message in messages {
+            let time = self.local_time(message.ts_unix_ms);
+            if let Some(time) = &time
+                && self.day != Some(time.date())
+            {
+                self.day = Some(time.date());
+                lines.push(time.strftime("--- %a %-d %b ---").to_string());
+            }
+            let clock = match time {
+                Some(time) => time.strftime("%H:%M:%S").to_string(),
+                None => "??:??:??".to_string(),
+            };
+            lines.push(format!(
+                "[{clock}] {}: {}",
+                sanitize(&message.author),
+                sanitize(&message.text)
+            ));
+        }
+        lines
     }
 
-    fn clock(&self, ts_unix_ms: u64) -> String {
-        i64::try_from(ts_unix_ms)
-            .ok()
-            .and_then(|ms| Timestamp::from_millisecond(ms).ok())
-            .map(|ts| {
-                ts.to_zoned_datetime(self.time_zone.clone())
-                    .strftime("%H:%M:%S")
-                    .to_string()
-            })
-            .unwrap_or_else(|| "??:??:??".to_string())
+    /// `None` if the timestamp is beyond what a calendar can hold.
+    fn local_time(&self, ts_unix_ms: u64) -> Option<ZonedDateTime> {
+        let ts = Timestamp::from_millisecond(i64::try_from(ts_unix_ms).ok()?).ok()?;
+        Some(ts.to_zoned_datetime(self.time_zone.clone()))
     }
 }
 
@@ -124,15 +136,15 @@ mod tests {
         Roster::new(1, users.to_vec(), channels)
     }
 
-    fn chat(channel_id: u64, text: &str, ts_unix_ms: u64) -> ServerMsg {
-        ServerMsg::Chat {
-            message: Message {
-                id: 1,
-                channel_id,
-                author: "nova".into(),
-                text: text.into(),
-                ts_unix_ms,
-            },
+    /// A message sent at a time like `2025-12-30T21:14:02Z`.
+    fn chat(text: &str, time: &str) -> Message {
+        let time: Timestamp = time.parse().unwrap();
+        Message {
+            id: 1,
+            channel_id: LOBBY_ID,
+            author: "nova".into(),
+            text: text.into(),
+            ts_unix_ms: time.as_millisecond() as u64,
         }
     }
 
@@ -148,10 +160,9 @@ mod tests {
     }
 
     #[test]
-    fn renders_a_conversation() {
+    fn renders_news() {
         let screen = Screen::new(TimeZone::UTC);
         let mut roster = roster(&[user(1, "tim")]);
-        let ts = (14 * 3600 + 2 * 60 + 11) * 1000;
         let moved = |user_id, channel_id| ServerMsg::UserMoved {
             user_id,
             channel_id,
@@ -164,8 +175,6 @@ mod tests {
                 },
                 Some("* nova joined"),
             ),
-            (chat(LOBBY_ID, "hello", ts), Some("[14:02:11] nova: hello")),
-            (chat(CHESS, "elsewhere", ts), None),
             (moved(7, CHESS), Some("* nova moved to #chess")),
             (moved(1, LOBBY_ID), None),
             (
@@ -175,10 +184,6 @@ mod tests {
             (moved(7, 3), Some("* nova moved to #games")),
             (ServerMsg::UserLeft { user_id: 7 }, Some("* nova left")),
             (ServerMsg::UserLeft { user_id: 7 }, Some("* user #7 left")),
-            (
-                chat(LOBBY_ID, "bad clock", u64::MAX),
-                Some("[??:??:??] nova: bad clock"),
-            ),
         ];
         for (msg, expected) in lines {
             assert_eq!(screen.render(&msg, &roster).as_deref(), expected);
@@ -187,11 +192,56 @@ mod tests {
     }
 
     #[test]
-    fn shows_local_time() {
-        let screen = Screen::new(TimeZone::fixed(jiff::tz::offset(2)));
-        let roster = roster(&[user(1, "tim")]);
-        let line = screen.render(&chat(LOBBY_ID, "hi", 0), &roster).unwrap();
-        assert!(line.starts_with("[02:00:00]"), "{line}");
+    fn day_lines_mark_every_change_of_date() {
+        let mut screen = Screen::new(TimeZone::UTC);
+        let page = [
+            chat("tomorrow?", "2025-12-30T21:14:02Z"),
+            chat("sure", "2025-12-30T21:15:00Z"),
+            chat("here", "2025-12-31T14:02:11Z"),
+        ];
+        assert_eq!(
+            screen.chat(page),
+            [
+                "--- Tue 30 Dec ---",
+                "[21:14:02] nova: tomorrow?",
+                "[21:15:00] nova: sure",
+                "--- Wed 31 Dec ---",
+                "[14:02:11] nova: here",
+            ]
+        );
+        // The day carries over between calls.
+        assert_eq!(
+            screen.chat([chat("hi", "2025-12-31T14:03:00Z")]),
+            ["[14:03:00] nova: hi"]
+        );
+        // Going back to an older page changes the date too.
+        assert_eq!(
+            screen.chat([chat("old", "2025-12-01T08:00:00Z")]),
+            ["--- Mon 1 Dec ---", "[08:00:00] nova: old"]
+        );
+        let bad_clock = Message {
+            ts_unix_ms: u64::MAX,
+            ..chat("bad clock", "2025-12-01T08:00:00Z")
+        };
+        assert_eq!(screen.chat([bad_clock]), ["[??:??:??] nova: bad clock"]);
+    }
+
+    #[test]
+    fn times_and_day_lines_are_local() {
+        let page = [
+            chat("a", "2025-12-30T21:59:59Z"),
+            chat("b", "2025-12-30T22:00:00Z"),
+        ];
+        let mut screen = Screen::new(TimeZone::fixed(jiff::tz::offset(2)));
+        assert_eq!(
+            screen.chat(page),
+            [
+                "--- Tue 30 Dec ---",
+                "[23:59:59] nova: a",
+                "--- Wed 31 Dec ---",
+                "[00:00:00] nova: b",
+            ]
+        );
     }
 
     #[test]

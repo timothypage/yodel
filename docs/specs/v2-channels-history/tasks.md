@@ -88,12 +88,12 @@ other.
 
 ## 6. History in the CLI
 
-- [ ] Ask for 20 messages on connecting and on every move
-- [ ] Hold live messages while waiting, then print those newer than the page
-- [ ] Ignore history for a channel we have left
-- [ ] `/history` prints the 20 messages before the oldest shown, or says there are no more
-- [ ] Day lines whenever the date changes
-- [ ] Tests: overlap prints once and in order; leaving and returning before the first answer arrives; day lines follow the local time zone
+- [x] Ask for 20 messages on connecting and on every move
+- [x] Hold live messages while waiting, then print those newer than the page
+- [x] Ignore history for a channel we have left
+- [x] `/history` prints the 20 messages before the oldest shown, or says there are no more
+- [x] Day lines whenever the date changes
+- [x] Tests: overlap prints once and in order; leaving and returning before the first answer arrives; day lines follow the local time zone
 
 Leaving and coming back quickly means two answers for the same channel. Answers
 arrive in request order, so count the ones still due and use only the last.
