@@ -1,7 +1,11 @@
 //! Yodel server library. The binary is a thin wrapper so tests can run a server in-process.
 
+#[allow(dead_code)] // the server starts using storage in the next steps of v2
+mod database;
 mod session;
 mod state;
+#[allow(dead_code)]
+mod storage;
 mod tls;
 
 use std::{

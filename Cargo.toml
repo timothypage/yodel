@@ -21,10 +21,13 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 quinn = { version = "0.11", default-features = false, features = ["bloom", "runtime-tokio", "rustls-aws-lc-rs"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rtrb = "0.4"
+# Bundled, so that there is no system SQLite to install.
+rusqlite = { version = "0.44", features = ["bundled"] }
 # Must match the rustls version quinn uses. aws-lc-rs is the only crypto provider
 # we enable: rustls deprecates `ring` for lacking post-quantum key exchange.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std"] }
 serde = { version = "1", features = ["derive"] }
+tempfile = "3"
 tokio = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

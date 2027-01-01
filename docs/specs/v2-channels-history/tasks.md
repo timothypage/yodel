@@ -11,15 +11,15 @@ commit. Everything keeps working after each one.
 
 A module in `yodel-server` with no networking. Nothing uses it yet.
 
-- [ ] Add `rusqlite` (`bundled`) and `tempfile` to `[workspace.dependencies]`
-- [ ] Open `yodel.db` in a data directory, creating the directory with mode `0700`
-- [ ] Settings: WAL, `synchronous = NORMAL`, `foreign_keys = ON`, `locking_mode = EXCLUSIVE`
-- [ ] Schema version 1 through `user_version`, created in a transaction, with `lobby` as channel 1
-- [ ] Refuse a newer schema, and a database another server has open, with readable errors
-- [ ] Load channels and the highest message ID; insert a message; insert a channel
-- [ ] History page: newest first in SQL, returned oldest first, with `more`; stops at the limit or 48 KiB
-- [ ] Storage thread: bounded queue, `oneshot` answers, and a shutdown that finishes the queue
-- [ ] Tests: reopening keeps everything; duplicate names; paging returns every message once, including 16 KiB ones; both refusals; shutdown saves everything queued
+- [x] Add `rusqlite` (`bundled`) and `tempfile` to `[workspace.dependencies]`
+- [x] Open `yodel.db` in a data directory, creating the directory with mode `0700`
+- [x] Settings: WAL, `synchronous = NORMAL`, `foreign_keys = ON`, `locking_mode = EXCLUSIVE`
+- [x] Schema version 1 through `user_version`, created in a transaction, with `lobby` as channel 1
+- [x] Refuse a newer schema, and a database another server has open, with readable errors
+- [x] Load channels and the highest message ID; insert a message; insert a channel
+- [x] History page: newest first in SQL, returned oldest first, with `more`; stops at the limit or 48 KiB
+- [x] Storage thread: bounded queue, `oneshot` answers, and a shutdown that finishes the queue
+- [x] Tests: reopening keeps everything; duplicate names; paging returns every message once, including 16 KiB ones; both refusals; shutdown saves everything queued
 
 An exclusive lock is only taken on first access, so touch the database while
 opening it, or a second server would fail later instead of at startup.
