@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::Result;
 use clap::Parser;
@@ -13,6 +13,10 @@ struct Args {
     /// UDP address to listen on
     #[arg(long, default_value_t = SocketAddr::from(([0, 0, 0, 0], yodel_proto::DEFAULT_PORT)))]
     listen: SocketAddr,
+
+    /// Where to keep channels and chat history. Created if it doesn't exist
+    #[arg(long, default_value = "yodel-data")]
+    data_dir: PathBuf,
 }
 
 #[tokio::main]
@@ -27,7 +31,8 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let server = Server::bind(args.listen)?;
+    let server = Server::bind(args.listen, &args.data_dir)?;
+    info!("data is in {}", args.data_dir.canonicalize()?.display());
     info!("listening on {} (UDP)", server.local_addr()?);
     server.run(shutdown_signal()).await;
     Ok(())

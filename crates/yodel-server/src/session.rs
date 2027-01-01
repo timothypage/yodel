@@ -8,13 +8,17 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use quinn::{Connection, Incoming, RecvStream, SendStream, VarInt};
 use tokio::{sync::mpsc, time::timeout};
-use tracing::{debug, info};
+use tracing::{debug, error, info};
 use yodel_proto::{
-    ClientMsg, LOBBY_ID, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, VoiceFrame, read_msg,
-    validate_nickname, write_msg,
+    ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, VoiceFrame, read_msg, validate_nickname,
+    write_msg,
 };
 
-use crate::state::{Joined, ServerState};
+use crate::{
+    database::Page,
+    state::{Joined, ServerState},
+    storage::Storage,
+};
 
 /// How long a client has to open the control stream and send `Hello`.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,7 +31,11 @@ const CLOSE_NORMAL: VarInt = VarInt::from_u32(0);
 const CLOSE_REJECTED: VarInt = VarInt::from_u32(1);
 const CLOSE_PROTOCOL_ERROR: VarInt = VarInt::from_u32(2);
 
-pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Result<()> {
+pub async fn handle(
+    incoming: Incoming,
+    state: Arc<Mutex<ServerState>>,
+    storage: Storage,
+) -> Result<()> {
     let connection = incoming.await.context("QUIC handshake failed")?;
     debug!("connected");
 
@@ -72,7 +80,7 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
             debug!("connection ended: {reason}");
             Ok(())
         }
-        result = read_loop(recv, &state, user_id) => result,
+        result = read_loop(recv, &state, &storage, user_id) => result,
         result = voice_loop(&connection, &state, user_id) => result,
         result = write_loop(send, welcome, outgoing) => result,
     };
@@ -86,21 +94,51 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
     result
 }
 
-/// Handles messages from the client until it finishes the stream.
-async fn read_loop(mut recv: RecvStream, state: &Mutex<ServerState>, user_id: u64) -> Result<()> {
+/// Handles messages from the client until it finishes the stream. Each one is
+/// finished before the next is read, so a client can't pile up slow requests.
+async fn read_loop(
+    mut recv: RecvStream,
+    state: &Mutex<ServerState>,
+    storage: &Storage,
+    user_id: u64,
+) -> Result<()> {
+    let check_channel = |channel_id| {
+        let known = state.lock().unwrap().has_channel(channel_id);
+        ensure!(known, "unknown channel");
+        Ok(())
+    };
+
     while let Some(msg) = read_msg(&mut recv).await? {
         match msg {
             ClientMsg::Chat { channel_id, text } => {
-                ensure!(channel_id == LOBBY_ID, "unknown channel");
+                check_channel(channel_id)?;
                 ensure!(text.len() <= MAX_CHAT_BYTES, "chat message is too long");
                 if !text.trim().is_empty() {
                     state.lock().unwrap().chat(user_id, channel_id, text);
                 }
             }
-            // These arrive in the next steps of v2.
-            ClientMsg::Join { .. }
-            | ClientMsg::CreateChannel { .. }
-            | ClientMsg::GetHistory { .. } => {
+            ClientMsg::GetHistory {
+                channel_id,
+                before,
+                limit,
+            } => {
+                check_channel(channel_id)?;
+                let reply = match storage.history(channel_id, before, limit).await {
+                    Ok(Page { messages, more }) => ServerMsg::History {
+                        channel_id,
+                        messages,
+                        more,
+                    },
+                    Err(e) => {
+                        error!("failed to read history: {e:#}");
+                        let reason = "the server couldn't read the history".to_string();
+                        ServerMsg::Error { reason }
+                    }
+                };
+                state.lock().unwrap().send_to(user_id, reply);
+            }
+            // These arrive in the next step of v2.
+            ClientMsg::Join { .. } | ClientMsg::CreateChannel { .. } => {
                 let reason = "this server doesn't support that yet".to_string();
                 let error = ServerMsg::Error { reason };
                 state.lock().unwrap().send_to(user_id, error);

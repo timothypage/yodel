@@ -11,6 +11,8 @@ use yodel_proto::{
     Channel, LOBBY_ID, MAX_NICKNAME_CHARS, Message, RelayedVoice, ServerMsg, User, VoiceFrame,
 };
 
+use crate::storage::{Storage, Stored};
+
 /// How many messages may wait for one client before we give up on it.
 const QUEUE_SIZE: usize = 256;
 
@@ -19,8 +21,9 @@ const CLOSE_TOO_SLOW: VarInt = VarInt::from_u32(3);
 
 /// Everything shared between connections. Kept behind a std `Mutex`, which
 /// must never be held across an `.await`.
-#[derive(Default)]
 pub struct ServerState {
+    storage: Storage,
+    channels: Vec<Channel>,
     next_user_id: u64,
     last_message_id: u64,
     sessions: HashMap<u64, SessionHandle>,
@@ -45,6 +48,20 @@ pub struct Joined {
 }
 
 impl ServerState {
+    pub fn new(storage: Storage, stored: Stored) -> Self {
+        Self {
+            storage,
+            channels: stored.channels,
+            next_user_id: 0,
+            last_message_id: stored.last_message_id,
+            sessions: HashMap::new(),
+        }
+    }
+
+    pub fn has_channel(&self, channel_id: u64) -> bool {
+        self.channels.iter().any(|c| c.id == channel_id)
+    }
+
     /// Registers a user and tells everyone else. If the nickname is taken, the
     /// user gets a numbered one instead.
     ///
@@ -79,10 +96,7 @@ impl ServerState {
             user_id,
             nickname,
             users,
-            channels: vec![Channel {
-                id: LOBBY_ID,
-                name: "lobby".into(),
-            }],
+            channels: self.channels.clone(),
             outgoing,
         }
     }
@@ -95,13 +109,20 @@ impl ServerState {
         self.broadcast(&ServerMsg::UserLeft { user_id });
     }
 
-    /// Sends chat to everyone, including the author. The ID and timestamp are
+    /// Sends chat to everyone, including the author, and queues it to be saved.
+    /// If the disk is too far behind, the author gets an error instead. The ID and timestamp are
     /// taken under the lock, so they agree with the order everyone sees.
     pub fn chat(&mut self, from: u64, channel_id: u64, text: String) {
         let Some(session) = self.sessions.get(&from) else {
             return; // just removed for being too slow
         };
         let author = session.user.nickname.clone();
+        let Some(reservation) = self.storage.try_reserve() else {
+            warn!("storage can't keep up, refusing chat");
+            let reason = "not sent: the server can't save messages right now".to_string();
+            self.send_to(from, ServerMsg::Error { reason });
+            return;
+        };
         let ts_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as u64);
@@ -113,6 +134,7 @@ impl ServerState {
             text,
             ts_unix_ms,
         };
+        reservation.save(message.clone());
         self.broadcast(&ServerMsg::Chat { message });
     }
 

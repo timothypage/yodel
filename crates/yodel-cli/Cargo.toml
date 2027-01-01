@@ -15,5 +15,6 @@ yodel-audio.workspace = true
 yodel-proto.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
 yodel-server.workspace = true

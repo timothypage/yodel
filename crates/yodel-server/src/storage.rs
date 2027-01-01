@@ -78,6 +78,7 @@ impl Storage {
         self.queue.try_reserve().ok().map(Reservation)
     }
 
+    #[allow(dead_code)] // until the server can create channels
     /// Returns once the channel is saved, or `None` if the name is taken.
     pub async fn create_channel(&self, name: String) -> Result<Option<Channel>> {
         self.ask(|answer| Request::CreateChannel { name, answer })
@@ -176,6 +177,17 @@ mod tests {
         }
         let page = storage.history(LOBBY, None, 2).await.unwrap();
         assert_eq!((ids(&page), page.more), (vec![49, 50], true));
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_refuses_reservations() {
+        let dir = TempDir::new().unwrap();
+        let (storage, _) = Storage::start(dir.path()).unwrap();
+        let places: Vec<_> = (0..QUEUE_SIZE).map(|_| storage.try_reserve()).collect();
+        assert!(places.iter().all(Option::is_some));
+        assert!(storage.try_reserve().is_none());
+        drop(places);
+        assert!(storage.try_reserve().is_some());
     }
 
     #[tokio::test]

@@ -42,21 +42,21 @@ claiming version 1 is rejected readably.
 
 ## 3. Saved chat
 
-- [ ] `--data-dir`, defaulting to `./yodel-data`; log the full path; add `/yodel-data/` to `.gitignore`
-- [ ] `Server::bind` takes the data directory; tests use temporary ones
-- [ ] `chat`: under the lock, reserve a queue place, assign the ID, queue the save, broadcast
-- [ ] Full queue: `Error` to the author, and nothing is sent
-- [ ] Failed save: log an error and carry on
-- [ ] `GetHistory`: the read loop waits for the page, then queues it for that client
-- [ ] Shutdown finishes the queue, waiting up to 5 seconds
-- [ ] Tests: history survives a restart and IDs keep increasing; history includes a message sent just before the request; an unknown channel disconnects only its sender
+- [x] `--data-dir`, defaulting to `./yodel-data`; log the full path; add `/yodel-data/` to `.gitignore`
+- [x] `Server::bind` takes the data directory; tests use temporary ones
+- [x] `chat`: under the lock, reserve a queue place, assign the ID, queue the save, broadcast
+- [x] Full queue: `Error` to the author, and nothing is sent
+- [x] Failed save: log an error and carry on
+- [x] `GetHistory`: the read loop waits for the page, then queues it for that client
+- [x] Shutdown finishes the queue, waiting up to 5 seconds
+- [x] Tests: history survives a restart and IDs keep increasing; history includes a message sent just before the request; an unknown channel disconnects only its sender
 
 **Done when:** tests pass, and `kill -9` while chatting leaves a database that
 opens with at most the last moments missing.
 
 ## 4. Channels on the server
 
-- [ ] Channels in `ServerState`, loaded at startup and sent in `Welcome`
+- [x] Channels in `ServerState`, loaded at startup and sent in `Welcome`
 - [ ] `CreateChannel`: save, then register and broadcast, in a task of its own
 - [ ] `Error` for a taken or invalid name, and for more than 100 channels
 - [ ] `Join`: update the session and broadcast `UserMoved` under one lock; do nothing if already there

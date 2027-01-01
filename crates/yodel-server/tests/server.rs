@@ -4,9 +4,10 @@ use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream};
+use tempfile::TempDir;
 use tokio::{sync::oneshot, task::JoinHandle};
 use yodel_proto::{
-    ALPN, Channel, ClientMsg, LOBBY_ID, MAX_CHAT_BYTES, MAX_OPUS_BYTES, PROTO_VERSION,
+    ALPN, Channel, ClientMsg, LOBBY_ID, MAX_CHAT_BYTES, MAX_OPUS_BYTES, Message, PROTO_VERSION,
     RelayedVoice, ServerMsg, User, VoiceFrame, read_msg, write_msg,
 };
 use yodel_server::Server;
@@ -17,11 +18,23 @@ struct TestServer {
     client_endpoint: Endpoint,
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
+    data_dir: TempDir,
 }
 
 impl TestServer {
     fn start() -> Self {
-        let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+        Self::start_in(TempDir::new().unwrap())
+    }
+
+    /// Stops the server, and starts another with the same data.
+    async fn restart(self) -> Self {
+        self.stop.send(()).unwrap();
+        self.task.await.unwrap();
+        Self::start_in(self.data_dir)
+    }
+
+    fn start_in(data_dir: TempDir) -> Self {
+        let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into(), data_dir.path()).unwrap();
         let addr = server.local_addr().unwrap();
 
         // Trust exactly this server's certificate, so TLS is really verified.
@@ -49,6 +62,7 @@ impl TestServer {
             client_endpoint,
             stop,
             task,
+            data_dir,
         }
     }
 
@@ -91,6 +105,30 @@ impl Client {
         match self.next().await {
             ServerMsg::Chat { message } => (message.author, message.text),
             other => panic!("expected Chat, got {other:?}"),
+        }
+    }
+
+    /// Asks for lobby history. Returns the messages, and whether there are more.
+    async fn history(&mut self, before: Option<u64>, limit: u16) -> (Vec<Message>, bool) {
+        let msg = ClientMsg::GetHistory {
+            channel_id: LOBBY_ID,
+            before,
+            limit,
+        };
+        write_msg(&mut self.send, &msg).await.unwrap();
+        loop {
+            match self.next().await {
+                ServerMsg::History {
+                    channel_id,
+                    messages,
+                    more,
+                } => {
+                    assert_eq!(channel_id, LOBBY_ID);
+                    return (messages, more);
+                }
+                ServerMsg::Chat { .. } => {} // sent before we asked
+                other => panic!("expected History, got {other:?}"),
+            }
         }
     }
 
@@ -349,17 +387,72 @@ async fn chat_has_increasing_ids_and_names_its_channel() {
 }
 
 #[tokio::test]
-async fn chat_in_an_unknown_channel_drops_only_the_sender() {
+async fn an_unknown_channel_drops_only_the_sender() {
+    let requests = [
+        ClientMsg::Chat {
+            channel_id: 99,
+            text: "hi".into(),
+        },
+        ClientMsg::GetHistory {
+            channel_id: 99,
+            before: None,
+            limit: 20,
+        },
+    ];
+    for msg in requests {
+        let server = TestServer::start();
+        let (mut tim, mut nova) = tim_and_nova(&server).await;
+        write_msg(&mut tim.send, &msg).await.unwrap();
+        let closed = tim.connection.closed().await;
+        assert!(closed.to_string().contains("unknown channel"), "{closed}");
+        assert_eq!(nova.next().await, ServerMsg::UserLeft { user_id: 0 });
+    }
+}
+
+#[tokio::test]
+async fn history_includes_messages_sent_just_before_asking() {
     let server = TestServer::start();
     let (mut tim, mut nova) = tim_and_nova(&server).await;
-    let msg = ClientMsg::Chat {
-        channel_id: 99,
-        text: "hi".into(),
-    };
-    write_msg(&mut tim.send, &msg).await.unwrap();
-    let closed = tim.connection.closed().await;
-    assert!(closed.to_string().contains("unknown channel"), "{closed}");
-    assert_eq!(nova.next().await, ServerMsg::UserLeft { user_id: 0 });
+    let (messages, more) = tim.history(None, 20).await;
+    assert_eq!((messages, more), (vec![], false));
+
+    for i in 1..=30 {
+        tim.say(&format!("m{i}")).await;
+    }
+    let (newest, more) = tim.history(None, 20).await;
+    assert!(more);
+    let (oldest, more) = tim.history(Some(newest[0].id), 20).await;
+    assert!(!more);
+
+    // Together they are exactly what was sent live.
+    for expected in oldest.into_iter().chain(newest) {
+        let message = expected.clone();
+        assert_eq!(nova.next().await, ServerMsg::Chat { message });
+        assert_eq!(expected.text, format!("m{}", expected.id));
+    }
+}
+
+#[tokio::test]
+async fn history_survives_a_restart_and_ids_keep_increasing() {
+    let server = TestServer::start();
+    let (mut tim, _) = server.greet(hello("tim")).await;
+    for _ in 0..50 {
+        tim.say("before").await;
+    }
+    // Wait until the server has them all, but not until they are saved.
+    for _ in 0..50 {
+        tim.next_chat().await;
+    }
+
+    let server = server.restart().await;
+    let (mut nova, _) = server.greet(hello("nova")).await;
+    nova.say("after").await;
+    let (messages, more) = nova.history(None, 100).await;
+    assert!(!more);
+    let ids: Vec<u64> = messages.iter().map(|m| m.id).collect();
+    assert_eq!(ids, (1..=51).collect::<Vec<_>>());
+    assert!(messages[..50].iter().all(|m| m.author == "tim"));
+    assert_eq!(messages[50].author, "nova");
 }
 
 #[tokio::test]

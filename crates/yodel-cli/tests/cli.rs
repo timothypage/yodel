@@ -3,6 +3,7 @@
 
 use std::{net::Ipv4Addr, process::Stdio, time::Duration};
 
+use tempfile::TempDir;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -15,12 +16,17 @@ use yodel_server::Server;
 const PROMPT: Duration = Duration::from_secs(4);
 
 fn start_server() -> (String, oneshot::Sender<()>) {
-    let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let data_dir = TempDir::new().unwrap();
+    let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into(), data_dir.path()).unwrap();
     let addr = server.local_addr().unwrap().to_string();
     let (stop, stopped) = oneshot::channel();
-    tokio::spawn(server.run(async {
-        let _ = stopped.await;
-    }));
+    tokio::spawn(async move {
+        let _data_dir = data_dir; // deleted once the server stops
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        server.run(stopped).await;
+    });
     (addr, stop)
 }
 
