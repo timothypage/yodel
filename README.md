@@ -3,12 +3,13 @@
 A tiny, self-hostable voice + chat server for a handful of friends. One binary,
 one UDP port, no accounts. See [DESIGN.md](DESIGN.md) for the plan.
 
-**Status: v1.** Voice and text chat in a single channel, from the terminal. The
-client's voice support is Linux only.
+**Status: v2.** Voice and text chat in several channels, with saved history, from
+the terminal. The client's voice support is Linux only.
 
-> **Yodel is not secure yet.** Anyone who can reach the server can join, and clients
-> don't verify the server's identity. Traffic is encrypted, but an active
-> attacker could impersonate the server.
+> **Yodel is not secure yet.** Anyone who can reach the server can join, **read
+> everything ever said there**, and use any nickname that isn't taken at the
+> moment. Clients don't verify the server's identity: traffic is encrypted, but
+> an active attacker could impersonate the server.
 
 ## Build
 
@@ -32,12 +33,20 @@ just the server, which needs none of those packages, add `-p yodel-server`.
 yodel-server
 ```
 
-It listens on UDP port 5316 on all IPv4 addresses. There is nothing to configure
-and nothing is saved: chat history is gone when the server stops.
+It listens on UDP port 5316 on all IPv4 addresses, and there is nothing to
+configure. Channels and chat are saved in `yodel-data` in the current directory;
+the log shows the full path.
 
 - Friends outside your network need UDP port 5316 forwarded to this machine.
 - Use another address or port with `--listen 0.0.0.0:9999`.
+- Keep the data somewhere else with `--data-dir /var/lib/yodel`.
 - For more detailed logs, set `RUST_LOG=yodel_server=debug`.
+- Update the server and clients together. A client with another protocol version
+  is refused, and told why.
+
+To back up, stop the server and copy the whole data directory. Messages can't be
+deleted and history has no size limit. To start afresh, stop the server and
+delete the directory.
 
 ## Connect
 
@@ -48,6 +57,22 @@ yodel-cli --nick tim example.com
 Add a port if it isn't the default: `example.com:9999`. Type to chat, and press
 Ctrl-C or Ctrl-D to leave. If your nickname is taken you get a numbered one, such
 as `tim-2`.
+
+### Channels
+
+Everyone starts in `#lobby`. You talk, listen, and chat in the channel you are
+in. On arriving you see its last 20 messages.
+
+| Type | To |
+|------|----|
+| `/channels` | list the channels, and who is in each |
+| `/join chess` | move to a channel; this turns your mic off |
+| `/create chess` | create a channel, without moving to it |
+| `/history` | show the 20 messages before the oldest one shown |
+| `/help` | list the commands |
+| `//text` | send `/text` as chat |
+
+Anyone can create a channel, but for now they can't be renamed or deleted.
 
 ### Talking
 

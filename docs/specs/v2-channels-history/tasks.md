@@ -102,9 +102,9 @@ arrive in request order, so count the ones still due and use only the last.
 
 ## 7. Docs and deployment
 
-- [ ] README: channels, commands, `--data-dir`, backups, and that history is readable by anyone who can connect
-- [ ] DESIGN.md: anything that turned out differently
-- [ ] VPS: `StateDirectory=yodel` and `--data-dir /var/lib/yodel` in the unit; deploy; update `notes/server.md`
+- [x] README: channels, commands, `--data-dir`, backups, and that history is readable by anyone who can connect
+- [x] DESIGN.md: anything that turned out differently
+- [x] VPS: `StateDirectory=yodel` and `--data-dir /var/lib/yodel` in the unit; deploy; update `notes/server.md`
 
 **Done when:** the VPS keeps its history across a redeploy.
 

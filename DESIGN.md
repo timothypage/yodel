@@ -45,7 +45,11 @@ Key decisions:
 - **Tauri over Electron** for the GUI client: same web-UI model, but the
   backend process is Rust, so audio + networking stay in one language and
   we're not locked into browser networking (WebRTC).
-- **SQLite + blobs on disk** for persistence. `rusqlite`, no ORM.
+- **SQLite + blobs on disk** for persistence. `rusqlite`, no ORM. It runs on a
+  thread of its own, so that a slow disk can't interrupt voice.
+- **A channel holds both voice and chat.** You are in one channel at a time for
+  voice, but chat from every channel goes to every client, so a UI can show
+  unread channels.
 
 ## Workspace layout
 
@@ -56,7 +60,7 @@ yodel/
 │   ├── yodel-proto/      # shared protocol types + framing (serde)
 │   ├── yodel-audio/      # mic, speakers, Opus, jitter buffer; no networking
 │   ├── yodel-server/     # the single-binary server
-│   └── yodel-cli/        # headless client; dev tool now, rust core of the Tauri app later
+│   └── yodel-cli/        # terminal client; v3 starts by splitting its core out for the Tauri app
 └── DESIGN.md
 ```
 

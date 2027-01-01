@@ -266,8 +266,9 @@ mic on turns it off.
 ## Deploying
 
 The sandboxed service on the VPS can't write anywhere yet. Its unit needs
-`StateDirectory=yodel` and `--data-dir /var/lib/yodel`. v1 clients are refused once
-the server is updated, so update both together.
+`StateDirectory=yodel` and `--data-dir /var/lib/yodel`, and
+`StateDirectoryMode=0700`, since the default lets every local user read it. v1
+clients are refused once the server is updated, so update both together.
 
 To back up, stop the server and copy the data directory.
 
@@ -281,7 +282,7 @@ To back up, stop the server and copy the data directory.
 - [ ] `/history` reaches the first message ever sent, with none missing or repeated
 - [ ] Voice stays clean while another client pages through a long history
 - [ ] A v1 client gets a readable `Rejected`
-- [ ] The VPS runs v2 and keeps its history across a redeploy
+- [x] The VPS runs v2 and keeps its history across a redeploy
 - [ ] All tests pass without a sound card; clippy is clean
 
 ## Known v2 debts (intentional)
