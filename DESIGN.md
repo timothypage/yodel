@@ -60,7 +60,8 @@ yodel/
 │   ├── yodel-proto/      # shared protocol types + framing (serde)
 │   ├── yodel-audio/      # mic, speakers, Opus, jitter buffer; no networking
 │   ├── yodel-server/     # the single-binary server
-│   └── yodel-cli/        # terminal client; v3 starts by splitting its core out for the Tauri app
+│   ├── yodel-client/     # connection, roster, and voice, shared by every client
+│   └── yodel-cli/        # terminal client
 └── DESIGN.md
 ```
 

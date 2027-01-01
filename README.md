@@ -103,4 +103,5 @@ network, run `cargo run -p yodel-audio --example loopback`.
 - `crates/yodel-proto`: message types and framing, shared by both sides
 - `crates/yodel-audio`: microphone, speakers, Opus, and jitter buffer, with no networking
 - `crates/yodel-server`: the server
+- `crates/yodel-client`: everything a client does apart from showing it
 - `crates/yodel-cli`: the terminal client

@@ -3,10 +3,19 @@
 
 use std::mem;
 
-use yodel_proto::{ClientMsg, Message};
+use yodel_proto::Message;
 
 /// How many messages to ask for at a time.
 const PAGE_MESSAGES: u16 = 20;
+
+/// A request for one page of history.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PageRequest {
+    pub channel_id: u64,
+    /// Only messages older than this one.
+    pub before: Option<u64>,
+    pub limit: u16,
+}
 
 /// The chat of the channel we are in. Shared between the tasks that read input
 /// and print messages.
@@ -32,7 +41,7 @@ impl History {
     /// Starts over in another channel. Returns the request for its newest
     /// messages.
     #[must_use]
-    pub fn enter(&mut self, channel_id: u64) -> ClientMsg {
+    pub fn enter(&mut self, channel_id: u64) -> PageRequest {
         *self = Self {
             channel_id,
             due: self.due,
@@ -46,7 +55,7 @@ impl History {
 
     /// Returns the request for the messages before the oldest one shown, or
     /// explains why there is nothing to ask for.
-    pub fn older(&mut self) -> Result<ClientMsg, &'static str> {
+    pub fn older(&mut self) -> Result<PageRequest, &'static str> {
         if self.due > 0 {
             Err("still waiting for earlier messages")
         } else if !self.more {
@@ -87,9 +96,9 @@ impl History {
         messages
     }
 
-    fn request(&mut self) -> ClientMsg {
+    fn request(&mut self) -> PageRequest {
         self.due += 1;
-        ClientMsg::GetHistory {
+        PageRequest {
             channel_id: self.channel_id,
             before: self.oldest,
             limit: PAGE_MESSAGES,
@@ -122,8 +131,8 @@ mod tests {
         messages.into_iter().map(|m| m.id).collect()
     }
 
-    fn request(channel_id: u64, before: Option<u64>) -> ClientMsg {
-        ClientMsg::GetHistory {
+    fn request(channel_id: u64, before: Option<u64>) -> PageRequest {
+        PageRequest {
             channel_id,
             before,
             limit: PAGE_MESSAGES,

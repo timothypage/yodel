@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 yodel-audio = { path = "crates/yodel-audio" }
+yodel-client = { path = "crates/yodel-client" }
 yodel-proto = { path = "crates/yodel-proto" }
 yodel-server = { path = "crates/yodel-server" }
 

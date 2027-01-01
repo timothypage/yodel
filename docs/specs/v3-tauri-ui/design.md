@@ -84,16 +84,33 @@ handshake. It prints nothing: what the CLI prints today becomes an event.
 
 ```rust
 pub enum Event {
-    Server(ServerMsg),
+    UserJoined { user: User },
+    UserLeft { user: User },
+    UserMoved { user: User },
+    ChannelCreated { channel: Channel },
+    Chat { message: Message },
+    History { channel_id: u64, messages: Vec<Message>, more: bool },
+    /// The server couldn't do something we asked for.
+    Error { reason: String },
     /// `user_id` is ours when it is our mic.
     Talking { user_id: u64, talking: bool },
     /// Voice won't come back until we reconnect.
     VoiceFailed { reason: String },
-    /// Always the last event.
+    /// Always the last event. Without a reason, it was an ordinary goodbye.
     Disconnected { reason: Option<String> },
 }
 ```
 
+- Events carry the whole user, not only an ID, so whoever shows them can name
+  someone who has just left.
+- Our own moves are reported when we ask for them. The server's confirmations are
+  dropped, since they can be out of date by the time they arrive.
+- `connect` also returns the roster as it was on joining. The events contain
+  every change since, in order.
+- Voice is started separately, so that each client decides what to do when it
+  can't be (D9).
+- Requests the server would hang up on, such as an unknown channel, fail before
+  they are sent.
 - `history.rs` stays in the CLI. It exists because a terminal can only append; the
   UI can insert messages anywhere.
 - `sanitize` moves here, because the roster uses it. Chat in the UI keeps its
@@ -153,8 +170,7 @@ The server and CLI must still build without either.
 - **`yodel-client`, against a real server:** the event order, joining, chat,
   history, and every way a connection ends
 - **`yodel-audio`:** the talking threshold and its delay; deafening leaves no backlog
-- **Vitest:** the store: overlapping history, unread marks, people moving and leaving,
-  late confirmations of our own moves
+- **Vitest:** the store: overlapping history, unread marks, people moving and leaving
 - **Playwright:** connecting and its errors, chatting, scrolling back without
   jumping, joining, creating, mic and deafen, disconnecting, and markup in a message showing up as text
 - **By hand:** the real window, with a real server and sound

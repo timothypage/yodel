@@ -2099,7 +2099,20 @@ dependencies = [
  "anyhow",
  "clap",
  "jiff",
+ "tempfile",
+ "tokio",
+ "yodel-client",
+ "yodel-proto",
+ "yodel-server",
+]
+
+[[package]]
+name = "yodel-client"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
  "quinn",
+ "rcgen",
  "rustls",
  "tempfile",
  "tokio",

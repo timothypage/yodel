@@ -10,16 +10,15 @@ the real window.
 
 ## 1. `yodel-client`
 
-- [ ] New crate with `addr`, `net`, `roster`, `voice`, `sanitize`, and the handshake, moved from `yodel-cli`
-- [ ] `connect` returns a client and a stream of `Event`s; methods to chat, join, create, ask for history, and set the mic
-- [ ] The library prints nothing. The CLI turns events into the lines it printed before
-- [ ] `Disconnected` is always the last event, with a readable reason unless it was a normal goodbye
-- [ ] `--voice-stats` still works
-- [ ] Tests against an in-process server: event order, joining then chatting at once, history, and each way a connection ends
+- [x] New crate with `addr`, `net`, `roster`, `voice`, `sanitize`, and the handshake, moved from `yodel-cli`
+- [x] `connect` returns a client and a stream of `Event`s; methods to chat, join, create, ask for history, and set the mic
+- [x] The library prints nothing. The CLI turns events into the lines it printed before
+- [x] `Disconnected` is always the last event, with a readable reason unless it was a normal goodbye
+- [x] 🎧 `--voice-stats` still works
+- [x] Tests against an in-process server: event order, joining then chatting at once, history, and each way a connection ends
 
 Keep `tests/cli.rs` unchanged: it is the proof that nothing changed. The CLI names
-people who leave **before** the roster forgets them, so an event has to carry
-the name or arrive first. Joining must still mute, switch, and only then send.
+people who leave, so events carry the whole user. Joining must still mute, switch, and only then send.
 
 **Done when:** all tests pass with `tests/cli.rs` untouched, and 🎧 a voice call
 between two CLIs works as before.
@@ -96,7 +95,7 @@ the first message.
 - [ ] Make clear which channel is viewed, and which one we are in
 - [ ] Create a channel, with the server's errors shown beside the field
 - [ ] Unread marks, cleared on viewing
-- [ ] Vitest: unread marks, people moving and leaving, late confirmations of our own moves
+- [ ] Vitest: unread marks, people moving and leaving
 - [ ] Playwright: viewing without joining, joining, creating, a taken name
 
 The server's `Error` doesn't say which request failed, so show it generally

@@ -1,0 +1,19 @@
+[package]
+name = "yodel-client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+yodel-audio.workspace = true
+yodel-proto.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+yodel-server.workspace = true
