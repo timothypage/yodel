@@ -292,7 +292,8 @@ bugs can't be confused for each other. [tasks.md](./tasks.md) breaks these down.
 - [x] A v0 client gets a readable `Rejected`
 - [x] `yodel-server` builds without ALSA or CMake
 - [x] All tests pass without a sound card; clippy is clean
-- [ ] Conversation between two people on different networks
+- [x] Server on a VPS with both clients on one machine
+- [ ] Conversation between two people on different networks (deferred until there is a UI to send people)
 
 ## Open question: testing on two machines
 

@@ -151,8 +151,8 @@ Automated or quick to check:
 
 🎧 Over a real network (see the design's open question):
 
-- [ ] Server on a VPS, both clients here; this also covers most of v0's unchecked demo
-- [ ] Conversation between two people on different networks
+- [x] Server on a VPS, both clients here; this also covers most of v0's unchecked demo
+- [ ] Conversation between two people on different networks (deferred until there is a UI to send people)
 
 ## Not in v1
 
