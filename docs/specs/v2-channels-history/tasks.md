@@ -110,13 +110,13 @@ arrive in request order, so count the ones still due and use only the last.
 
 ## 8. Acceptance
 
-- [ ] All tests pass without a sound card; clippy and `cargo fmt --check` are clean
-- [ ] The server starts with no config and creates its data directory
-- [ ] `/history` reaches the first message ever sent, with none missing or repeated
-- [ ] A v1 client gets a readable `Rejected`
-- [ ] 🎧 Two conversations in two channels don't hear each other
-- [ ] 🎧 Moving with the mic on turns it off
-- [ ] 🎧 Voice stays clean while another client pages through a long history
+- [x] All tests pass without a sound card; clippy and `cargo fmt --check` are clean
+- [x] The server starts with no config and creates its data directory
+- [x] `/history` reaches the first message ever sent, with none missing or repeated
+- [x] A v1 client gets a readable `Rejected`
+- [x] 🎧 Two conversations in two channels don't hear each other
+- [x] 🎧 Moving with the mic on turns it off
+- [x] 🎧 Voice stays clean while another client pages through a long history
 
 ## Not in v2
 

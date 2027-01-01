@@ -274,16 +274,16 @@ To back up, stop the server and copy the data directory.
 
 ## Acceptance checklist
 
-- [ ] The server starts with no config and creates its data directory
-- [ ] Chat and channels survive a restart
-- [ ] `kill -9` while chatting leaves a database that opens, missing at most the last moments
-- [ ] Two conversations in two channels don't hear each other
-- [ ] Moving with the mic on turns it off
-- [ ] `/history` reaches the first message ever sent, with none missing or repeated
-- [ ] Voice stays clean while another client pages through a long history
-- [ ] A v1 client gets a readable `Rejected`
+- [x] The server starts with no config and creates its data directory
+- [x] Chat and channels survive a restart
+- [x] `kill -9` while chatting leaves a database that opens, missing at most the last moments
+- [x] Two conversations in two channels don't hear each other
+- [x] Moving with the mic on turns it off
+- [x] `/history` reaches the first message ever sent, with none missing or repeated
+- [x] Voice stays clean while another client pages through a long history
+- [x] A v1 client gets a readable `Rejected`
 - [x] The VPS runs v2 and keeps its history across a redeploy
-- [ ] All tests pass without a sound card; clippy is clean
+- [x] All tests pass without a sound card; clippy is clean
 
 ## Known v2 debts (intentional)
 
