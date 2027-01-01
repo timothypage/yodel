@@ -100,6 +100,24 @@ impl Client {
         write_msg(&mut self.send, &chat(text)).await.unwrap();
     }
 
+    async fn create(&mut self, name: &str) {
+        let msg = ClientMsg::CreateChannel { name: name.into() };
+        write_msg(&mut self.send, &msg).await.unwrap();
+    }
+
+    async fn join(&mut self, channel_id: u64) {
+        let msg = ClientMsg::Join { channel_id };
+        write_msg(&mut self.send, &msg).await.unwrap();
+    }
+
+    /// Reads the next message, which must be an error. Returns the reason.
+    async fn next_error(&mut self) -> String {
+        match self.next().await {
+            ServerMsg::Error { reason } => reason,
+            other => panic!("expected Error, got {other:?}"),
+        }
+    }
+
     /// Reads the next message, which must be chat. Returns the author and text.
     async fn next_chat(&mut self) -> (String, String) {
         match self.next().await {
@@ -172,11 +190,15 @@ fn user(id: u64, nickname: &str) -> User {
     }
 }
 
-fn lobby() -> Channel {
+fn channel(id: u64, name: &str) -> Channel {
     Channel {
-        id: LOBBY_ID,
-        name: "lobby".into(),
+        id,
+        name: name.into(),
     }
+}
+
+fn lobby() -> Channel {
+    channel(LOBBY_ID, "lobby")
 }
 
 /// What `next_chat` returns.
@@ -398,6 +420,7 @@ async fn an_unknown_channel_drops_only_the_sender() {
             before: None,
             limit: 20,
         },
+        ClientMsg::Join { channel_id: 99 },
     ];
     for msg in requests {
         let server = TestServer::start();
@@ -456,16 +479,167 @@ async fn history_survives_a_restart_and_ids_keep_increasing() {
 }
 
 #[tokio::test]
-async fn unsupported_requests_get_an_error_and_the_session_continues() {
+async fn bad_channel_names_get_an_error_and_the_session_continues() {
     let server = TestServer::start();
     let (mut tim, _) = server.greet(hello("tim")).await;
-    let join = ClientMsg::Join {
-        channel_id: LOBBY_ID,
-    };
-    write_msg(&mut tim.send, &join).await.unwrap();
-    assert!(matches!(tim.next().await, ServerMsg::Error { .. }));
+    for (name, expected) in [
+        ("two words", "spaces"),
+        ("", "empty"),
+        ("Lobby", "#lobby already exists"),
+    ] {
+        tim.create(name).await;
+        let reason = tim.next_error().await;
+        assert!(reason.contains(expected), "{reason}");
+    }
     tim.say("still here").await;
     assert_eq!(tim.next_chat().await, said("tim", "still here"));
+}
+
+/// Tim and Nova each create a channel at the same moment, and only one of them
+/// can succeed. Returns the new channel, and the reason the other one failed.
+async fn race_to_create(
+    (tim, tims): (&mut Client, &str),
+    (nova, novas): (&mut Client, &str),
+) -> (Channel, String) {
+    tokio::join!(tim.create(tims), nova.create(novas));
+    let mut all_created = Vec::new();
+    let mut errors = Vec::new();
+    for (client, name) in [(tim, "tim"), (nova, "nova")] {
+        // Requests are handled in order, so an error comes before this chat. The
+        // winner's channel may be announced before or after it.
+        client.say("done").await;
+        let mut created = Vec::new();
+        let mut done = false;
+        while !done || created.is_empty() {
+            match client.next().await {
+                ServerMsg::ChannelCreated { channel } => created.push(channel),
+                ServerMsg::Error { reason } => errors.push(reason),
+                ServerMsg::Chat { message } => done |= message.author == name,
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        all_created.append(&mut created);
+    }
+    // Both saw the same single channel.
+    assert_eq!(all_created.len(), 2, "{all_created:?}");
+    assert_eq!(all_created[0], all_created[1]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    (all_created.remove(0), errors.remove(0))
+}
+
+#[tokio::test]
+async fn simultaneous_creators_of_one_channel_get_one_channel() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    let (created, error) = race_to_create((&mut tim, "chess"), (&mut nova, "Chess")).await;
+    assert_eq!(created, channel(2, "chess"));
+    assert!(error.contains("#chess already exists"), "{error}");
+}
+
+#[tokio::test]
+async fn simultaneous_creators_cannot_pass_the_channel_limit() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    // With the lobby, this leaves room for one more.
+    for n in 2..100 {
+        let name = format!("c{n}");
+        tim.create(&name).await;
+        for client in [&mut tim, &mut nova] {
+            let channel = channel(n, &name);
+            assert_eq!(client.next().await, ServerMsg::ChannelCreated { channel });
+        }
+    }
+    let (_, error) = race_to_create((&mut tim, "tims"), (&mut nova, "novas")).await;
+    assert!(error.contains("already 100 channels"), "{error}");
+}
+
+#[tokio::test]
+async fn moves_are_announced_once_and_shown_to_newcomers() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    tim.create("chess").await;
+    for client in [&mut tim, &mut nova] {
+        let channel = channel(2, "chess");
+        assert_eq!(client.next().await, ServerMsg::ChannelCreated { channel });
+    }
+
+    nova.join(2).await;
+    nova.join(2).await; // already there, so nothing happens
+    nova.join(LOBBY_ID).await;
+    nova.join(2).await;
+    for client in [&mut tim, &mut nova] {
+        for channel_id in [2, LOBBY_ID, 2] {
+            let expected = ServerMsg::UserMoved {
+                user_id: 1,
+                channel_id,
+            };
+            assert_eq!(client.next().await, expected);
+        }
+    }
+
+    // Newcomers start in the lobby.
+    let (_max, reply) = server.greet(hello("max")).await;
+    let mut in_chess = user(1, "nova");
+    in_chess.channel_id = 2;
+    let expected = ServerMsg::Welcome {
+        user_id: 2,
+        users: vec![user(0, "tim"), in_chess, user(2, "max")],
+        channels: vec![lobby(), channel(2, "chess")],
+    };
+    assert_eq!(reply, Some(expected));
+}
+
+#[tokio::test]
+async fn chat_reaches_every_channel_but_history_is_separate() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    nova.create("chess").await;
+    assert!(matches!(
+        nova.next().await,
+        ServerMsg::ChannelCreated { .. }
+    ));
+    nova.join(2).await;
+    assert!(matches!(nova.next().await, ServerMsg::UserMoved { .. }));
+
+    // Tim stays in the lobby, and writes in both.
+    tim.say("in lobby").await;
+    let in_chess = ClientMsg::Chat {
+        channel_id: 2,
+        text: "in chess".into(),
+    };
+    write_msg(&mut tim.send, &in_chess).await.unwrap();
+    for (expected_channel, expected_text) in [(LOBBY_ID, "in lobby"), (2, "in chess")] {
+        let ServerMsg::Chat { message } = nova.next().await else {
+            panic!("expected Chat");
+        };
+        assert_eq!(message.channel_id, expected_channel);
+        assert_eq!(message.text, expected_text);
+    }
+
+    let (messages, _) = nova.history(None, 20).await;
+    let texts: Vec<_> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["in lobby"]);
+}
+
+#[tokio::test]
+async fn channels_survive_a_restart_even_if_their_creator_left_at_once() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    nova.create("chess").await;
+    nova.send.finish().unwrap();
+    let created = ServerMsg::ChannelCreated {
+        channel: channel(2, "chess"),
+    };
+    assert_eq!(tim.next().await, created);
+
+    let server = server.restart().await;
+    let (_max, reply) = server.greet(hello("max")).await;
+    let expected = ServerMsg::Welcome {
+        user_id: 0,
+        users: vec![user(0, "max")],
+        channels: vec![lobby(), channel(2, "chess")],
+    };
+    assert_eq!(reply, Some(expected));
 }
 
 #[tokio::test]
@@ -610,6 +784,51 @@ async fn voice_reaches_everyone_but_the_speaker() {
     // Anything on its way back to Nova would have arrived by now.
     let echo = tokio::time::timeout(Duration::from_millis(200), nova.hear()).await;
     assert!(echo.is_err(), "{echo:?}");
+}
+
+/// Checks who hears `speaker`. Nobody else may be speaking.
+async fn assert_heard_by(speaker: &Client, listeners: &[&Client], others: &[&Client]) {
+    const SILENCE: Duration = Duration::from_millis(200);
+    // Skip anything left from before.
+    for client in listeners.iter().chain(others) {
+        while tokio::time::timeout(SILENCE, client.hear()).await.is_ok() {}
+    }
+    let listen = async {
+        for listener in listeners {
+            for _ in 0..10 {
+                listener.hear().await;
+            }
+        }
+        // Voice is still flowing, so the others would hear it by now.
+        for other in others {
+            let heard = tokio::time::timeout(SILENCE, other.hear()).await;
+            assert!(heard.is_err(), "{heard:?}");
+        }
+    };
+    tokio::select! {
+        () = listen => {}
+        () = keep_speaking(speaker) => {}
+    }
+}
+
+#[tokio::test]
+async fn voice_stays_in_the_channel_and_follows_people() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    let (mut max, _) = server.greet(hello("max")).await;
+    tim.create("chess").await;
+    while !matches!(nova.next().await, ServerMsg::ChannelCreated { .. }) {}
+    while !matches!(max.next().await, ServerMsg::ChannelCreated { .. }) {}
+    assert_heard_by(&max, &[&tim, &nova], &[]).await;
+
+    nova.join(2).await;
+    while !matches!(nova.next().await, ServerMsg::UserMoved { .. }) {}
+    assert_heard_by(&max, &[&tim], &[&nova]).await;
+    assert_heard_by(&nova, &[], &[&tim, &max]).await;
+
+    max.join(2).await;
+    while !matches!(max.next().await, ServerMsg::UserMoved { user_id: 2, .. }) {}
+    assert_heard_by(&max, &[&nova], &[&tim]).await;
 }
 
 #[tokio::test]

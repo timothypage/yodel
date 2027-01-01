@@ -78,7 +78,6 @@ impl Storage {
         self.queue.try_reserve().ok().map(Reservation)
     }
 
-    #[allow(dead_code)] // until the server can create channels
     /// Returns once the channel is saved, or `None` if the name is taken.
     pub async fn create_channel(&self, name: String) -> Result<Option<Channel>> {
         self.ask(|answer| Request::CreateChannel { name, answer })

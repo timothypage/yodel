@@ -3,10 +3,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use quinn::{Connection, VarInt};
 use tokio::sync::mpsc;
-use tracing::warn;
+use tracing::{info, warn};
 use yodel_proto::{
     Channel, LOBBY_ID, MAX_NICKNAME_CHARS, Message, RelayedVoice, ServerMsg, User, VoiceFrame,
 };
@@ -16,6 +16,9 @@ use crate::storage::{Storage, Stored};
 /// How many messages may wait for one client before we give up on it.
 const QUEUE_SIZE: usize = 256;
 
+/// Channels can't be deleted, and every client gets the whole list.
+const MAX_CHANNELS: usize = 100;
+
 /// QUIC close code for clients that can't keep up.
 const CLOSE_TOO_SLOW: VarInt = VarInt::from_u32(3);
 
@@ -23,7 +26,10 @@ const CLOSE_TOO_SLOW: VarInt = VarInt::from_u32(3);
 /// must never be held across an `.await`.
 pub struct ServerState {
     storage: Storage,
+    /// In creation order.
     channels: Vec<Channel>,
+    /// Channels being saved right now. They count towards the limit.
+    channels_pending: usize,
     next_user_id: u64,
     last_message_id: u64,
     sessions: HashMap<u64, SessionHandle>,
@@ -52,6 +58,7 @@ impl ServerState {
         Self {
             storage,
             channels: stored.channels,
+            channels_pending: 0,
             next_user_id: 0,
             last_message_id: stored.last_message_id,
             sessions: HashMap::new(),
@@ -60,6 +67,45 @@ impl ServerState {
 
     pub fn has_channel(&self, channel_id: u64) -> bool {
         self.channels.iter().any(|c| c.id == channel_id)
+    }
+
+    /// Checks the channel limit and holds a place for a new one. Each success
+    /// must be followed by one `finish_channel`.
+    pub fn begin_channel(&mut self) -> Result<()> {
+        ensure!(
+            self.channels.len() + self.channels_pending < MAX_CHANNELS,
+            "there are already {MAX_CHANNELS} channels"
+        );
+        self.channels_pending += 1;
+        Ok(())
+    }
+
+    /// Registers a saved channel and tells everyone, or gives up the place if
+    /// it wasn't saved.
+    pub fn finish_channel(&mut self, saved: Option<Channel>) {
+        self.channels_pending -= 1;
+        if let Some(channel) = saved {
+            info!(channel_id = channel.id, name = channel.name, "new channel");
+            self.channels.push(channel.clone());
+            // Two that were saved together may finish in either order.
+            self.channels.sort_by_key(|c| c.id);
+            self.broadcast(&ServerMsg::ChannelCreated { channel });
+        }
+    }
+
+    /// Moves a user to a channel, which must exist, and tells everyone. Does
+    /// nothing if they are already there.
+    pub fn move_to(&mut self, user_id: u64, channel_id: u64) {
+        let Some(session) = self.sessions.get_mut(&user_id) else {
+            return; // just removed for being too slow
+        };
+        if session.user.channel_id != channel_id {
+            session.user.channel_id = channel_id;
+            self.broadcast(&ServerMsg::UserMoved {
+                user_id,
+                channel_id,
+            });
+        }
     }
 
     /// Registers a user and tells everyone else. If the nickname is taken, the
@@ -138,12 +184,15 @@ impl ServerState {
         self.broadcast(&ServerMsg::Chat { message });
     }
 
-    /// Relays voice to everyone but the speaker. Never waits: if a listener's
-    /// network is behind, QUIC drops their oldest voice datagrams.
+    /// Relays voice to everyone else in the speaker's channel. Never waits: if
+    /// a listener's network is behind, QUIC drops their oldest voice datagrams.
     pub fn voice(&self, from: u64, frame: VoiceFrame) -> Result<()> {
+        let Some(speaker) = self.sessions.get(&from) else {
+            return Ok(()); // just removed for being too slow
+        };
         let datagram = RelayedVoice { from, frame }.encode()?;
         for (user_id, session) in &self.sessions {
-            if *user_id != from {
+            if *user_id != from && session.user.channel_id == speaker.user.channel_id {
                 // Voice is disposable, and a dead connection is cleaned up by
                 // its own session.
                 let _ = session.connection.send_datagram(datagram.clone().into());

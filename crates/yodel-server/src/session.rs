@@ -5,13 +5,13 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use quinn::{Connection, Incoming, RecvStream, SendStream, VarInt};
 use tokio::{sync::mpsc, time::timeout};
 use tracing::{debug, error, info};
 use yodel_proto::{
-    ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, VoiceFrame, read_msg, validate_nickname,
-    write_msg,
+    ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, VoiceFrame, read_msg,
+    validate_channel_name, validate_nickname, write_msg,
 };
 
 use crate::{
@@ -98,7 +98,7 @@ pub async fn handle(
 /// finished before the next is read, so a client can't pile up slow requests.
 async fn read_loop(
     mut recv: RecvStream,
-    state: &Mutex<ServerState>,
+    state: &Arc<Mutex<ServerState>>,
     storage: &Storage,
     user_id: u64,
 ) -> Result<()> {
@@ -137,16 +137,46 @@ async fn read_loop(
                 };
                 state.lock().unwrap().send_to(user_id, reply);
             }
-            // These arrive in the next step of v2.
-            ClientMsg::Join { .. } | ClientMsg::CreateChannel { .. } => {
-                let reason = "this server doesn't support that yet".to_string();
-                let error = ServerMsg::Error { reason };
-                state.lock().unwrap().send_to(user_id, error);
+            ClientMsg::Join { channel_id } => {
+                check_channel(channel_id)?;
+                state.lock().unwrap().move_to(user_id, channel_id);
+            }
+            ClientMsg::CreateChannel { name } => {
+                // A task of its own, because this one is dropped if the client
+                // disconnects. The channel would then be saved, but unknown to
+                // everyone until a restart.
+                let creating = tokio::spawn(create_channel(state.clone(), storage.clone(), name));
+                if let Err(e) = creating.await? {
+                    let reason = e.to_string();
+                    let error = ServerMsg::Error { reason };
+                    state.lock().unwrap().send_to(user_id, error);
+                }
             }
             ClientMsg::Hello { .. } => bail!("unexpected second Hello"),
         }
     }
     Ok(())
+}
+
+/// Saves a channel, then tells everyone about it. In that order, so that nobody
+/// can use a channel that isn't saved. Errors are shown to the user.
+async fn create_channel(
+    state: Arc<Mutex<ServerState>>,
+    storage: Storage,
+    name: String,
+) -> Result<()> {
+    let name = validate_channel_name(&name)?;
+    state.lock().unwrap().begin_channel()?;
+    let (saved, result) = match storage.create_channel(name.clone()).await {
+        Ok(Some(channel)) => (Some(channel), Ok(())),
+        Ok(None) => (None, Err(anyhow!("#{name} already exists"))),
+        Err(e) => {
+            error!("failed to create a channel: {e:#}");
+            (None, Err(anyhow!("the server couldn't save the channel")))
+        }
+    };
+    state.lock().unwrap().finish_channel(saved);
+    result
 }
 
 /// Relays voice from the client until the connection ends.

@@ -57,11 +57,11 @@ opens with at most the last moments missing.
 ## 4. Channels on the server
 
 - [x] Channels in `ServerState`, loaded at startup and sent in `Welcome`
-- [ ] `CreateChannel`: save, then register and broadcast, in a task of its own
-- [ ] `Error` for a taken or invalid name, and for more than 100 channels
-- [ ] `Join`: update the session and broadcast `UserMoved` under one lock; do nothing if already there
-- [ ] Voice goes only to others in the speaker's channel
-- [ ] Tests: voice follows people as they move; chat reaches every channel; two clients creating one name at once give one channel and one `Error`; channels survive a restart
+- [x] `CreateChannel`: save, then register and broadcast, in a task of its own
+- [x] `Error` for a taken or invalid name, and for more than 100 channels
+- [x] `Join`: update the session and broadcast `UserMoved` under one lock; do nothing if already there
+- [x] Voice goes only to others in the speaker's channel
+- [x] Tests: voice follows people as they move; chat reaches every channel; two clients creating one name at once give one channel and one `Error`; channels survive a restart
 
 Count channels still being created towards the 100, or simultaneous requests
 could pass the limit.
