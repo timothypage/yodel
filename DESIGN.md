@@ -16,7 +16,7 @@ handful of friends. No accounts, no EULA scroll-boxes, one binary, one port.
 
 - Voice chat in channels (push-to-talk first, VAD later)
 - Text chat with history and image sharing, per channel
-- Multiple channels in a simple tree, Slack-ish
+- Multiple channels in a flat list, Slack-ish
 - Key-pair identities (SSH-style): your public key *is* your account;
   first join gated by an invite token. No passwords, no email.
 - Single server binary + SQLite file + blob directory. That's the whole
@@ -26,7 +26,7 @@ handful of friends. No accounts, no EULA scroll-boxes, one binary, one port.
 
 ```
 ┌─ Tauri client ─────────────────────┐        ┌─ yodel-server (single binary) ─┐
-│ WebView UI (channel tree, chat)    │        │  QUIC listener (one UDP port)  │
+│ WebView UI (channel list, chat)    │        │  QUIC listener (one UDP port)  │
 │   ↕ tauri commands/events          │  QUIC  │  ├ control streams (chat/state)│
 │ Rust core:                         │ ◄────► │  ├ voice datagrams → router    │
 │   cpal audio ↔ opus ↔ net          │        │  └ blob streams (images)       │
@@ -66,7 +66,7 @@ yodel/
 |-----|-----------|--------|
 | **v0** | **Text chat over QUIC, CLI client, one channel** | **transport, protocol, framing, server session model** |
 | v1  | Voice: capture → Opus → datagram → route → playback, PTT | the entire audio pipeline (hardest milestone) |
-| v2  | Channel tree, join/switch, SQLite persistence, chat history | data model |
+| v2  | Channels, join/switch, SQLite persistence, chat history | data model |
 | v3  | Tauri UI: sidebar, chat pane, talking indicators, mute/deafen | product shape |
 | v4  | Image sharing: blob upload/fetch, inline display | blob streams |
 | v5  | Polish: VAD, per-user volume, invite links, TOFU cert pinning, deploy docs | shippable |
