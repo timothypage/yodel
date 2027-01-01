@@ -7,7 +7,9 @@ use anyhow::Result;
 use quinn::{Connection, VarInt};
 use tokio::sync::mpsc;
 use tracing::warn;
-use yodel_proto::{MAX_NICKNAME_CHARS, RelayedVoice, ServerMsg, User, VoiceFrame};
+use yodel_proto::{
+    Channel, LOBBY_ID, MAX_NICKNAME_CHARS, Message, RelayedVoice, ServerMsg, User, VoiceFrame,
+};
 
 /// How many messages may wait for one client before we give up on it.
 const QUEUE_SIZE: usize = 256;
@@ -20,6 +22,7 @@ const CLOSE_TOO_SLOW: VarInt = VarInt::from_u32(3);
 #[derive(Default)]
 pub struct ServerState {
     next_user_id: u64,
+    last_message_id: u64,
     sessions: HashMap<u64, SessionHandle>,
 }
 
@@ -36,6 +39,7 @@ pub struct Joined {
     pub nickname: String,
     /// Everyone here, in join order, including the new user.
     pub users: Vec<User>,
+    pub channels: Vec<Channel>,
     /// Messages to send to this client.
     pub outgoing: mpsc::Receiver<ServerMsg>,
 }
@@ -55,6 +59,7 @@ impl ServerState {
         let user = User {
             id: user_id,
             nickname: nickname.clone(),
+            channel_id: LOBBY_ID,
         };
 
         // Not registered yet, so the new user doesn't get their own join.
@@ -74,6 +79,10 @@ impl ServerState {
             user_id,
             nickname,
             users,
+            channels: vec![Channel {
+                id: LOBBY_ID,
+                name: "lobby".into(),
+            }],
             outgoing,
         }
     }
@@ -86,17 +95,25 @@ impl ServerState {
         self.broadcast(&ServerMsg::UserLeft { user_id });
     }
 
-    /// Sends chat to everyone, including the author. The timestamp is taken
-    /// under the lock, so it agrees with the order everyone sees.
-    pub fn chat(&mut self, from: u64, text: String) {
+    /// Sends chat to everyone, including the author. The ID and timestamp are
+    /// taken under the lock, so they agree with the order everyone sees.
+    pub fn chat(&mut self, from: u64, channel_id: u64, text: String) {
+        let Some(session) = self.sessions.get(&from) else {
+            return; // just removed for being too slow
+        };
+        let author = session.user.nickname.clone();
         let ts_unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_millis() as u64);
-        self.broadcast(&ServerMsg::Chat {
-            from,
+        self.last_message_id += 1;
+        let message = Message {
+            id: self.last_message_id,
+            channel_id,
+            author,
             text,
             ts_unix_ms,
-        });
+        };
+        self.broadcast(&ServerMsg::Chat { message });
     }
 
     /// Relays voice to everyone but the speaker. Never waits: if a listener's
@@ -113,18 +130,37 @@ impl ServerState {
         Ok(())
     }
 
-    /// Queues a message for everyone without waiting. A client whose queue is
-    /// full is removed and its connection closed, which ends its session task.
-    /// Closing matters: that task is probably stuck writing to the client.
+    /// Queues a message for everyone without waiting.
     fn broadcast(&mut self, msg: &ServerMsg) {
-        self.sessions.retain(|user_id, session| {
-            let queued = session.tx.try_send(msg.clone()).is_ok();
-            if !queued {
-                warn!(user_id, "client is too slow, disconnecting it");
-                session.connection.close(CLOSE_TOO_SLOW, b"too slow");
-            }
-            queued
-        });
+        self.sessions
+            .retain(|_, session| session.queue(msg.clone()));
+    }
+
+    /// Queues a message for one user without waiting.
+    pub fn send_to(&mut self, user_id: u64, msg: ServerMsg) {
+        if let Some(session) = self.sessions.get(&user_id)
+            && !session.queue(msg)
+        {
+            self.sessions.remove(&user_id);
+        }
+    }
+}
+
+impl SessionHandle {
+    /// Returns false if the queue is full, in which case the session must be
+    /// removed. This closes its connection, which ends its session task. Closing
+    /// matters: that task is probably stuck writing to the client.
+    #[must_use]
+    fn queue(&self, msg: ServerMsg) -> bool {
+        let queued = self.tx.try_send(msg).is_ok();
+        if !queued {
+            warn!(
+                user_id = self.user.id,
+                "client is too slow, disconnecting it"
+            );
+            self.connection.close(CLOSE_TOO_SLOW, b"too slow");
+        }
+        queued
     }
 }
 

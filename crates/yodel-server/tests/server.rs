@@ -6,8 +6,8 @@ use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream};
 use tokio::{sync::oneshot, task::JoinHandle};
 use yodel_proto::{
-    ALPN, ClientMsg, MAX_CHAT_BYTES, MAX_OPUS_BYTES, PROTO_VERSION, RelayedVoice, ServerMsg, User,
-    VoiceFrame, read_msg, write_msg,
+    ALPN, Channel, ClientMsg, LOBBY_ID, MAX_CHAT_BYTES, MAX_OPUS_BYTES, PROTO_VERSION,
+    RelayedVoice, ServerMsg, User, VoiceFrame, read_msg, write_msg,
 };
 use yodel_server::Server;
 
@@ -83,14 +83,13 @@ struct Client {
 
 impl Client {
     async fn say(&mut self, text: &str) {
-        let msg = ClientMsg::Chat { text: text.into() };
-        write_msg(&mut self.send, &msg).await.unwrap();
+        write_msg(&mut self.send, &chat(text)).await.unwrap();
     }
 
     /// Reads the next message, which must be chat. Returns the author and text.
-    async fn next_chat(&mut self) -> (u64, String) {
+    async fn next_chat(&mut self) -> (String, String) {
         match self.next().await {
-            ServerMsg::Chat { from, text, .. } => (from, text),
+            ServerMsg::Chat { message } => (message.author, message.text),
             other => panic!("expected Chat, got {other:?}"),
         }
     }
@@ -120,11 +119,31 @@ fn hello(nickname: &str) -> ClientMsg {
     }
 }
 
+fn chat(text: &str) -> ClientMsg {
+    ClientMsg::Chat {
+        channel_id: LOBBY_ID,
+        text: text.into(),
+    }
+}
+
 fn user(id: u64, nickname: &str) -> User {
     User {
         id,
         nickname: nickname.into(),
+        channel_id: LOBBY_ID,
     }
+}
+
+fn lobby() -> Channel {
+    Channel {
+        id: LOBBY_ID,
+        name: "lobby".into(),
+    }
+}
+
+/// What `next_chat` returns.
+fn said(author: &str, text: &str) -> (String, String) {
+    (author.into(), text.into())
 }
 
 fn assert_closed_by_server(reason: ConnectionError) {
@@ -142,6 +161,7 @@ async fn welcome_lists_everyone_including_the_new_user() {
     let expected = ServerMsg::Welcome {
         user_id: 0,
         users: vec![user(0, "tim")],
+        channels: vec![lobby()],
     };
     assert_eq!(reply, Some(expected));
 
@@ -149,6 +169,7 @@ async fn welcome_lists_everyone_including_the_new_user() {
     let expected = ServerMsg::Welcome {
         user_id: 1,
         users: vec![user(0, "tim"), user(1, "nova")],
+        channels: vec![lobby()],
     };
     assert_eq!(reply, Some(expected));
 }
@@ -204,7 +225,7 @@ async fn bad_hellos_get_a_readable_rejection() {
     };
 
     for (msg, expected) in [
-        (version(0), "server uses 1, client uses 0"),
+        (version(1), "server uses 2, client uses 1"),
         (version(PROTO_VERSION + 1), "version"),
         (hello("  "), "empty"),
     ] {
@@ -228,9 +249,7 @@ async fn protocol_errors_close_only_that_connection() {
     // Chat before Hello.
     let connection = server.connect().await;
     let (mut send, _recv) = connection.open_bi().await.unwrap();
-    write_msg(&mut send, &ClientMsg::Chat { text: "hi".into() })
-        .await
-        .unwrap();
+    write_msg(&mut send, &chat("hi")).await.unwrap();
     assert_closed_by_server(connection.closed().await);
 
     // Garbage instead of a frame.
@@ -280,9 +299,11 @@ async fn chat_reaches_everyone_in_the_same_order() {
     assert_eq!(tim_saw, nova_saw);
 
     // Each author's messages also arrive in the order they were sent.
-    for (id, prefix) in [(0, "t"), (1, "n")] {
-        let texts: Vec<_> = tim_saw.iter().filter(|(from, _)| *from == id).collect();
-        let expected: Vec<_> = (0..EACH).map(|i| (id, format!("{prefix}{i}"))).collect();
+    for (author, prefix) in [("tim", "t"), ("nova", "n")] {
+        let texts: Vec<_> = tim_saw.iter().filter(|(from, _)| from == author).collect();
+        let expected: Vec<_> = (0..EACH)
+            .map(|i| said(author, &format!("{prefix}{i}")))
+            .collect();
         assert_eq!(texts, expected.iter().collect::<Vec<_>>());
     }
 }
@@ -294,7 +315,7 @@ async fn blank_chat_is_ignored() {
     tim.say("").await;
     tim.say("  \t ").await;
     tim.say("hi").await;
-    assert_eq!(nova.next_chat().await, (0, "hi".to_string()));
+    assert_eq!(nova.next_chat().await, said("tim", "hi"));
 }
 
 #[tokio::test]
@@ -304,14 +325,54 @@ async fn longest_chat_is_delivered_and_longer_drops_only_the_sender() {
 
     let longest = "x".repeat(MAX_CHAT_BYTES);
     tim.say(&longest).await;
-    assert_eq!(nova.next_chat().await, (0, longest.clone()));
+    assert_eq!(nova.next_chat().await, said("tim", &longest));
 
     tim.say(&format!("{longest}x")).await;
     assert_closed_by_server(tim.connection.closed().await);
 
     assert_eq!(nova.next().await, ServerMsg::UserLeft { user_id: 0 });
     nova.say("still here").await;
-    assert_eq!(nova.next_chat().await, (1, "still here".to_string()));
+    assert_eq!(nova.next_chat().await, said("nova", "still here"));
+}
+
+#[tokio::test]
+async fn chat_has_increasing_ids_and_names_its_channel() {
+    let server = TestServer::start();
+    let (mut tim, _) = server.greet(hello("tim")).await;
+    for id in 1..=3 {
+        tim.say("hi").await;
+        let ServerMsg::Chat { message } = tim.next().await else {
+            panic!("expected Chat");
+        };
+        assert_eq!((message.id, message.channel_id), (id, LOBBY_ID));
+    }
+}
+
+#[tokio::test]
+async fn chat_in_an_unknown_channel_drops_only_the_sender() {
+    let server = TestServer::start();
+    let (mut tim, mut nova) = tim_and_nova(&server).await;
+    let msg = ClientMsg::Chat {
+        channel_id: 99,
+        text: "hi".into(),
+    };
+    write_msg(&mut tim.send, &msg).await.unwrap();
+    let closed = tim.connection.closed().await;
+    assert!(closed.to_string().contains("unknown channel"), "{closed}");
+    assert_eq!(nova.next().await, ServerMsg::UserLeft { user_id: 0 });
+}
+
+#[tokio::test]
+async fn unsupported_requests_get_an_error_and_the_session_continues() {
+    let server = TestServer::start();
+    let (mut tim, _) = server.greet(hello("tim")).await;
+    let join = ClientMsg::Join {
+        channel_id: LOBBY_ID,
+    };
+    write_msg(&mut tim.send, &join).await.unwrap();
+    assert!(matches!(tim.next().await, ServerMsg::Error { .. }));
+    tim.say("still here").await;
+    assert_eq!(tim.next_chat().await, said("tim", "still here"));
 }
 
 #[tokio::test]
@@ -365,7 +426,7 @@ async fn others_are_told_about_a_leave() {
     }
     nova.send.finish().unwrap();
     for _ in 0..50 {
-        assert_eq!(tim.next_chat().await, (2, "bye".to_string()));
+        assert_eq!(tim.next_chat().await, said("nova", "bye"));
     }
     assert_eq!(tim.next().await, ServerMsg::UserLeft { user_id: 2 });
 }
@@ -390,7 +451,7 @@ async fn shutdown_disconnects_everyone_promptly() {
 async fn taken_nicknames_are_numbered_and_reused() {
     async fn join_as_tim(server: &TestServer) -> (Client, String) {
         let (client, reply) = server.greet(hello("tim")).await;
-        let Some(ServerMsg::Welcome { user_id, users }) = reply else {
+        let Some(ServerMsg::Welcome { user_id, users, .. }) = reply else {
             panic!("expected Welcome, got {reply:?}");
         };
         let me = users.into_iter().find(|u| u.id == user_id).unwrap();
@@ -525,7 +586,7 @@ async fn chat_works_while_people_are_talking() {
         for i in 0..20 {
             assert_eq!(nova.hear().await.0, 2);
             tim.say(&format!("t{i}")).await;
-            assert_eq!(nova.next_chat().await, (0, format!("t{i}")));
+            assert_eq!(nova.next_chat().await, said("tim", &format!("t{i}")));
         }
     };
     tokio::select! {

@@ -5,6 +5,7 @@ use std::{fs::DirBuilder, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
+use yodel_proto::{Channel, Message};
 
 const FILE_NAME: &str = "yodel.db";
 
@@ -36,21 +37,6 @@ const MAX_PAGE_BYTES: usize = 48 * 1024;
 /// Upper bound on what encoding adds to a message's author and text: three
 /// integers of up to 10 bytes, and two lengths of up to 5.
 const MESSAGE_OVERHEAD_BYTES: usize = 40;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Channel {
-    pub id: u64,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Message {
-    pub id: u64,
-    pub channel_id: u64,
-    pub author: String,
-    pub text: String,
-    pub ts_unix_ms: u64,
-}
 
 /// A run of consecutive messages from one channel.
 #[derive(Debug, PartialEq, Eq)]
@@ -229,10 +215,9 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
+    use yodel_proto::{LOBBY_ID as LOBBY, MAX_NICKNAME_CHARS, ServerMsg, write_msg};
 
     use super::*;
-
-    const LOBBY: u64 = 1;
 
     fn message(id: u64, channel_id: u64, text: &str) -> Message {
         Message {
@@ -341,6 +326,32 @@ mod tests {
         }
         // Three would fit without their overhead, so a page holds two.
         assert_eq!(read_back(&db, LOBBY, 100), ((1..=10).collect(), 5));
+    }
+
+    /// Tries many message sizes, with every other field as long as it gets.
+    #[tokio::test]
+    async fn full_pages_fit_in_a_frame() {
+        for len in [0, 1, 300, 440, 1000, 5000, yodel_proto::MAX_CHAT_BYTES] {
+            let (_dir, db) = open_temp();
+            for n in 0..=u64::from(MAX_PAGE_MESSAGES) {
+                db.insert_message(&Message {
+                    id: i64::MAX as u64 - 1 - n,
+                    channel_id: LOBBY,
+                    author: "🎶".repeat(MAX_NICKNAME_CHARS),
+                    text: "x".repeat(len),
+                    ts_unix_ms: i64::MAX as u64,
+                })
+                .unwrap();
+            }
+            let Page { messages, more } = db.history(LOBBY, None, u16::MAX).unwrap();
+            assert!(more);
+            let reply = ServerMsg::History {
+                channel_id: LOBBY,
+                messages,
+                more,
+            };
+            write_msg(&mut Vec::new(), &reply).await.unwrap();
+        }
     }
 
     #[test]

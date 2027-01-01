@@ -10,8 +10,8 @@ use quinn::{Connection, Incoming, RecvStream, SendStream, VarInt};
 use tokio::{sync::mpsc, time::timeout};
 use tracing::{debug, info};
 use yodel_proto::{
-    ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, VoiceFrame, read_msg, validate_nickname,
-    write_msg,
+    ClientMsg, LOBBY_ID, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, VoiceFrame, read_msg,
+    validate_nickname, write_msg,
 };
 
 use crate::state::{Joined, ServerState};
@@ -54,11 +54,16 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
         user_id,
         nickname,
         users,
+        channels,
         outgoing,
     } = state.lock().unwrap().join(nickname, connection.clone());
     info!(user_id, nickname, "joined");
 
-    let welcome = ServerMsg::Welcome { user_id, users };
+    let welcome = ServerMsg::Welcome {
+        user_id,
+        users,
+        channels,
+    };
     let result = tokio::select! {
         // Checked first, so that an ordinary disconnect isn't reported as a
         // failed read or write.
@@ -85,11 +90,20 @@ pub async fn handle(incoming: Incoming, state: Arc<Mutex<ServerState>>) -> Resul
 async fn read_loop(mut recv: RecvStream, state: &Mutex<ServerState>, user_id: u64) -> Result<()> {
     while let Some(msg) = read_msg(&mut recv).await? {
         match msg {
-            ClientMsg::Chat { text } => {
+            ClientMsg::Chat { channel_id, text } => {
+                ensure!(channel_id == LOBBY_ID, "unknown channel");
                 ensure!(text.len() <= MAX_CHAT_BYTES, "chat message is too long");
                 if !text.trim().is_empty() {
-                    state.lock().unwrap().chat(user_id, text);
+                    state.lock().unwrap().chat(user_id, channel_id, text);
                 }
+            }
+            // These arrive in the next steps of v2.
+            ClientMsg::Join { .. }
+            | ClientMsg::CreateChannel { .. }
+            | ClientMsg::GetHistory { .. } => {
+                let reason = "this server doesn't support that yet".to_string();
+                let error = ServerMsg::Error { reason };
+                state.lock().unwrap().send_to(user_id, error);
             }
             ClientMsg::Hello { .. } => bail!("unexpected second Hello"),
         }

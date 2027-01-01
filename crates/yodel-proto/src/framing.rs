@@ -79,7 +79,7 @@ mod tests {
     use std::fmt::Debug;
 
     use super::*;
-    use crate::{ClientMsg, ServerMsg, User};
+    use crate::{Channel, ClientMsg, Message, ServerMsg, User};
 
     async fn encode<T: Serialize>(msg: &T) -> Vec<u8> {
         let mut buf = Vec::new();
@@ -119,6 +119,7 @@ mod tests {
 
     fn chat_of_len(len: usize) -> ClientMsg {
         ClientMsg::Chat {
+            channel_id: 1,
             text: "x".repeat(len),
         }
     }
@@ -128,9 +129,24 @@ mod tests {
         assert_round_trips(&[
             hello(),
             ClientMsg::Chat {
+                channel_id: u64::MAX,
                 text: "héllo 🎶".into(),
             },
-            ClientMsg::Chat { text: "".into() },
+            chat_of_len(0),
+            ClientMsg::Join { channel_id: 2 },
+            ClientMsg::CreateChannel {
+                name: "chess".into(),
+            },
+            ClientMsg::GetHistory {
+                channel_id: 2,
+                before: None,
+                limit: 20,
+            },
+            ClientMsg::GetHistory {
+                channel_id: 2,
+                before: Some(u64::MAX),
+                limit: u16::MAX,
+            },
         ])
         .await;
     }
@@ -140,22 +156,46 @@ mod tests {
         let user = User {
             id: u64::MAX,
             nickname: "nova".into(),
+            channel_id: 1,
+        };
+        let channel = Channel {
+            id: 2,
+            name: "chess".into(),
+        };
+        let message = Message {
+            id: 9,
+            channel_id: 2,
+            author: "nova".into(),
+            text: "hi".into(),
+            ts_unix_ms: 1_700_000_000_000,
         };
         assert_round_trips(&[
             ServerMsg::Welcome {
                 user_id: u64::MAX,
                 users: vec![user.clone()],
+                channels: vec![channel.clone()],
             },
             ServerMsg::Rejected {
                 reason: "nope".into(),
             },
             ServerMsg::Chat {
-                from: 1,
-                text: "hi".into(),
-                ts_unix_ms: 1_700_000_000_000,
+                message: message.clone(),
             },
             ServerMsg::UserJoined { user },
             ServerMsg::UserLeft { user_id: 1 },
+            ServerMsg::UserMoved {
+                user_id: 1,
+                channel_id: 2,
+            },
+            ServerMsg::ChannelCreated { channel },
+            ServerMsg::History {
+                channel_id: 2,
+                messages: vec![message.clone(), message],
+                more: true,
+            },
+            ServerMsg::Error {
+                reason: "nope".into(),
+            },
         ])
         .await;
     }
@@ -165,6 +205,16 @@ mod tests {
     async fn hello_wire_format_is_stable() {
         let expected = [6, 0, 0, 0, 0, 7, 3, b't', b'i', b'm'];
         assert_eq!(encode(&hello()).await, expected);
+    }
+
+    /// Likewise, every version must be able to read why it was rejected.
+    #[tokio::test]
+    async fn rejected_wire_format_is_stable() {
+        let rejected = ServerMsg::Rejected {
+            reason: "nope".into(),
+        };
+        let expected = [6, 0, 0, 0, 1, 4, b'n', b'o', b'p', b'e'];
+        assert_eq!(encode(&rejected).await, expected);
     }
 
     #[tokio::test]
@@ -206,14 +256,15 @@ mod tests {
 
     #[tokio::test]
     async fn size_limit_is_exact_when_writing() {
-        // Chat overhead at this size: 1 byte variant + 3 byte string length.
-        let largest = chat_of_len(MAX_FRAME_SIZE - 4);
+        // Chat overhead at this size: 1 byte variant + 1 byte channel + 3 byte
+        // string length.
+        let largest = chat_of_len(MAX_FRAME_SIZE - 5);
         let frame = encode(&largest).await;
         assert_eq!(frame.len(), LEN_SIZE + MAX_FRAME_SIZE);
         assert_eq!(decode(&frame).await.unwrap(), Some(largest));
 
         let mut buf = Vec::new();
-        let too_big = chat_of_len(MAX_FRAME_SIZE - 3);
+        let too_big = chat_of_len(MAX_FRAME_SIZE - 4);
         assert!(write_msg(&mut buf, &too_big).await.is_err());
         assert!(buf.is_empty());
     }
@@ -221,10 +272,10 @@ mod tests {
     #[tokio::test]
     async fn garbage_bodies_are_errors() {
         let bodies: [&[u8]; 4] = [
-            &[],                 // no variant
-            &[99],               // unknown variant
-            &[1, 200, 1, b'x'],  // string length runs past the end
-            &[1, 2, 0xff, 0xff], // invalid UTF-8
+            &[],                    // no variant
+            &[99],                  // unknown variant
+            &[1, 1, 200, 1, b'x'],  // string length runs past the end
+            &[1, 1, 2, 0xff, 0xff], // invalid UTF-8
         ];
         for body in bodies {
             let mut frame = (body.len() as u32).to_le_bytes().to_vec();

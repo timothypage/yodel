@@ -9,8 +9,9 @@ use std::{path::Path, thread};
 use anyhow::{Context, Result};
 use tokio::sync::{mpsc, oneshot};
 use tracing::error;
+use yodel_proto::{Channel, Message};
 
-use crate::database::{Channel, Database, Message, Page};
+use crate::database::{Database, Page};
 
 /// How many requests may wait for the disk.
 const QUEUE_SIZE: usize = 1024;
@@ -148,10 +149,9 @@ fn run(database: Database, mut requests: mpsc::Receiver<Request>) {
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
+    use yodel_proto::LOBBY_ID as LOBBY;
 
     use super::*;
-
-    const LOBBY: u64 = 1;
 
     fn save(storage: &Storage, id: u64, channel_id: u64) {
         storage.try_reserve().unwrap().save(Message {

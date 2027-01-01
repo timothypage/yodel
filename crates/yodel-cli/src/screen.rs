@@ -7,7 +7,7 @@ use yodel_proto::{ServerMsg, User};
 
 pub struct Screen {
     time_zone: TimeZone,
-    /// Chat messages carry only a user ID, so remember who is who.
+    /// Departures carry only a user ID, so remember who is who.
     nicknames: HashMap<u64, String>,
 }
 
@@ -40,15 +40,11 @@ impl Screen {
     /// Returns the line to print, if the message calls for one.
     pub fn render(&mut self, msg: ServerMsg) -> Option<String> {
         match msg {
-            ServerMsg::Chat {
-                from,
-                text,
-                ts_unix_ms,
-            } => Some(format!(
+            ServerMsg::Chat { message } => Some(format!(
                 "[{}] {}: {}",
-                self.clock(ts_unix_ms),
-                self.nickname(from),
-                sanitize(&text)
+                self.clock(message.ts_unix_ms),
+                sanitize(&message.author),
+                sanitize(&message.text)
             )),
             ServerMsg::UserJoined { user } => Some(format!("* {} joined", self.remember(&user))),
             ServerMsg::UserLeft { user_id } => {
@@ -56,6 +52,11 @@ impl Screen {
                 self.nicknames.remove(&user_id);
                 Some(line)
             }
+            ServerMsg::Error { reason } => Some(format!("* {}", sanitize(&reason))),
+            // Not shown until the CLI has channels and history.
+            ServerMsg::UserMoved { .. }
+            | ServerMsg::ChannelCreated { .. }
+            | ServerMsg::History { .. } => None,
             // Only meaningful as the reply to Hello.
             ServerMsg::Welcome { .. } | ServerMsg::Rejected { .. } => None,
         }
@@ -98,20 +99,27 @@ pub fn sanitize(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use yodel_proto::{LOBBY_ID, Message};
+
     use super::*;
 
     fn user(id: u64, nickname: &str) -> User {
         User {
             id,
             nickname: nickname.into(),
+            channel_id: LOBBY_ID,
         }
     }
 
-    fn chat(from: u64, text: &str, ts_unix_ms: u64) -> ServerMsg {
+    fn chat(author: &str, text: &str, ts_unix_ms: u64) -> ServerMsg {
         ServerMsg::Chat {
-            from,
-            text: text.into(),
-            ts_unix_ms,
+            message: Message {
+                id: 1,
+                channel_id: LOBBY_ID,
+                author: author.into(),
+                text: text.into(),
+                ts_unix_ms,
+            },
         }
     }
 
@@ -135,12 +143,12 @@ mod tests {
         let ts = (14 * 3600 + 2 * 60 + 11) * 1000;
         let lines = [
             (ServerMsg::UserJoined { user }, "* nova joined"),
-            (chat(7, "hello", ts), "[14:02:11] nova: hello"),
+            (chat("nova", "hello", ts), "[14:02:11] nova: hello"),
             (ServerMsg::UserLeft { user_id: 7 }, "* nova left"),
-            (chat(7, "ghost", ts), "[14:02:11] user #7: ghost"),
+            (ServerMsg::UserLeft { user_id: 7 }, "* user #7 left"),
             (
-                chat(7, "bad clock", u64::MAX),
-                "[??:??:??] user #7: bad clock",
+                chat("nova", "bad clock", u64::MAX),
+                "[??:??:??] nova: bad clock",
             ),
         ];
         for (msg, expected) in lines {
@@ -151,7 +159,7 @@ mod tests {
     #[test]
     fn shows_local_time() {
         let mut screen = Screen::new(TimeZone::fixed(jiff::tz::offset(2)));
-        let line = screen.render(chat(0, "hi", 0)).unwrap();
+        let line = screen.render(chat("nova", "hi", 0)).unwrap();
         assert!(line.starts_with("[02:00:00]"), "{line}");
     }
 

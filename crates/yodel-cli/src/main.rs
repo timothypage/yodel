@@ -10,7 +10,9 @@ use clap::Parser;
 use jiff::tz::TimeZone;
 use quinn::{Connection, ConnectionError, RecvStream, SendStream};
 use tokio::{sync::mpsc, time::timeout};
-use yodel_proto::{ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, User, read_msg, write_msg};
+use yodel_proto::{
+    ClientMsg, LOBBY_ID, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, User, read_msg, write_msg,
+};
 
 use addr::ServerAddr;
 use screen::{Screen, sanitize};
@@ -190,10 +192,11 @@ async fn send_lines(mut send: SendStream, mut lines: mpsc::Receiver<String>, voi
             eprintln!("* not sent: message is longer than {MAX_CHAT_BYTES} bytes");
             continue;
         }
-        if write_msg(&mut send, &ClientMsg::Chat { text })
-            .await
-            .is_err()
-        {
+        let msg = ClientMsg::Chat {
+            channel_id: LOBBY_ID,
+            text,
+        };
+        if write_msg(&mut send, &msg).await.is_err() {
             return;
         }
     }
@@ -212,7 +215,7 @@ async fn say_hello(
     };
     write_msg(send, &hello).await?;
     match read_msg(recv).await? {
-        Some(ServerMsg::Welcome { user_id, users }) => Ok((user_id, users)),
+        Some(ServerMsg::Welcome { user_id, users, .. }) => Ok((user_id, users)),
         Some(ServerMsg::Rejected { reason }) => bail!("server refused: {}", sanitize(&reason)),
         Some(_) => bail!("unexpected reply from the server"),
         None => bail!("the server hung up without answering"),

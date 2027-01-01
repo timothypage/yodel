@@ -28,12 +28,12 @@ opening it, or a second server would fail later instead of at startup.
 
 ## 2. Protocol version 2
 
-- [ ] Messages and types as in the design; `Hello` and `Rejected` keep their positions and fields
-- [ ] `validate_channel_name`, returning the lowercased name
-- [ ] Bump `PROTO_VERSION` to 2, and note it in the doc comment
-- [ ] Adapt the server and CLI: everyone is in `lobby`, and `Chat` carries a `Message`
-- [ ] Until tasks 3 and 4, the server answers new requests with `Error`
-- [ ] Tests: round trips; channel name rules; the exact bytes of `Hello` and `Rejected`, so they can't change by accident; a full history page fits in a frame
+- [x] Messages and types as in the design; `Hello` and `Rejected` keep their positions and fields
+- [x] `validate_channel_name`, returning the lowercased name
+- [x] Bump `PROTO_VERSION` to 2, and note it in the doc comment
+- [x] Adapt the server and CLI: everyone is in `lobby`, and `Chat` carries a `Message`
+- [x] Until tasks 3 and 4, the server answers new requests with `Error`
+- [x] Tests: round trips; channel name rules; the exact bytes of `Hello` and `Rejected`, so they can't change by accident; a full history page fits in a frame
 
 Lowercasing can make a name longer, so check its length afterwards.
 
