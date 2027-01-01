@@ -7,7 +7,7 @@ use std::sync::{
 
 use anyhow::Result;
 use quinn::Connection;
-use yodel_audio::{AudioEngine, EncodedFrame, JitterStats};
+use yodel_audio::{AudioEngine, EncodedFrame, JitterStats, Source};
 use yodel_proto::{RelayedVoice, VoiceFrame};
 
 use crate::{
@@ -35,12 +35,18 @@ pub struct SpeakerStats {
     pub underruns: u64,
 }
 
+#[derive(Default)]
+struct Switches {
+    mic_on: bool,
+    deafened: bool,
+}
+
 pub struct Voice {
     /// Empty until voice is started.
     engine: OnceLock<AudioEngine>,
     failed: Arc<AtomicBool>,
     /// Stays locked while telling the engine, so that the two can't disagree.
-    mic_on: Mutex<bool>,
+    switches: Mutex<Switches>,
     /// Stays locked while passing voice to the engine, so that a straggling
     /// datagram can't bring back someone who has just left the channel.
     roster: Arc<Mutex<Roster>>,
@@ -51,7 +57,7 @@ impl Voice {
         Self {
             engine: OnceLock::new(),
             failed: Arc::default(),
-            mic_on: Mutex::new(false),
+            switches: Mutex::default(),
             roster,
         }
     }
@@ -62,8 +68,17 @@ impl Voice {
             return Ok(());
         }
         let failed = self.failed.clone();
+        let our_id = self.roster.lock().unwrap().user_id();
+        let talking_events = events.clone();
         let engine = AudioEngine::start(
             move |frame| send(&connection, &frame),
+            move |source, talking| {
+                let user_id = match source {
+                    Source::Microphone => our_id,
+                    Source::Speaker(user_id) => user_id,
+                };
+                talking_events.send(Event::Talking { user_id, talking });
+            },
             move |e| {
                 failed.store(true, Relaxed);
                 let reason = format!("{e:#}");
@@ -76,17 +91,39 @@ impl Voice {
     }
 
     pub fn mic(&self) -> MicState {
-        self.state(*self.mic_on.lock().unwrap())
+        self.state(self.switches.lock().unwrap().mic_on)
     }
 
-    /// Switches the mic on or off, if it works. Returns its new state.
+    /// Switches the mic on or off, if it works. Turning it on ends deafening.
+    /// Returns its new state.
     pub fn set_mic(&self, on: bool) -> MicState {
-        let mut mic_on = self.mic_on.lock().unwrap();
+        let mut switches = self.switches.lock().unwrap();
         if let Some(engine) = self.engine.get() {
+            if on && switches.deafened {
+                engine.set_deafened(false);
+                switches.deafened = false;
+            }
             engine.set_transmitting(on);
-            *mic_on = on;
+            switches.mic_on = on;
         }
-        self.state(*mic_on)
+        self.state(switches.mic_on)
+    }
+
+    pub fn is_deafened(&self) -> bool {
+        self.switches.lock().unwrap().deafened
+    }
+
+    /// Deafening also turns the mic off. Ending it doesn't turn it back on.
+    pub fn set_deafened(&self, deafened: bool) {
+        let mut switches = self.switches.lock().unwrap();
+        if let Some(engine) = self.engine.get() {
+            if deafened {
+                engine.set_transmitting(false);
+                switches.mic_on = false;
+            }
+            engine.set_deafened(deafened);
+            switches.deafened = deafened;
+        }
     }
 
     /// Turns the mic off. Returns whether it was on.

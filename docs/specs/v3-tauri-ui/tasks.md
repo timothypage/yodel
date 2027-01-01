@@ -25,12 +25,12 @@ between two CLIs works as before.
 
 ## 2. Talking and deafening in `yodel-audio`
 
-- [ ] Measure the volume of each decoded speaker, and of our own mic while it is on
-- [ ] Report changes only, through a callback that must not block
-- [ ] Talking ends 300 ms after the last loud frame, and at once when a speaker is removed or the mic goes off
-- [ ] `set_deafened` plays silence but keeps decoding
-- [ ] `yodel-client` passes these on as `Talking`, and deafening turns the mic off
-- [ ] Tests: silence never counts as talking; short gaps don't flicker; removal ends it; no backlog after undeafening
+- [x] Measure the volume of each decoded speaker, and of our own mic while it is on
+- [x] Report changes only, through a callback that must not block
+- [x] Talking ends 600 ms after the last loud frame, and at once when a speaker is removed or the mic goes off
+- [x] `set_deafened` plays silence but keeps decoding
+- [x] `yodel-client` passes these on as `Talking`, and deafening turns the mic off
+- [x] Tests: silence never counts as talking; short gaps don't flicker; removal ends it; no backlog after undeafening
 
 Measure speakers after decoding and before mixing. A speaker whose frames just
 stop must still time out.

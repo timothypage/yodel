@@ -71,7 +71,8 @@ nothing needs deploying.
 - **Mic:** a button that turns it on or off. It starts off, and moving channel
   turns it off, as in v2.
 - **Deafen:** silences everyone and turns the mic off. Undeafening doesn't turn
-  it back on.
+  it back on. Turning the mic on while deafened undeafens you, so that you never
+  talk without hearing the answer.
 - **Disconnected:** the chat stays readable, with the reason and a Reconnect button.
 
 Every control works from the keyboard and has an accessible name, which is also
@@ -119,7 +120,7 @@ pub enum Event {
 ## Crate: `yodel-audio`
 
 - After decoding, the mixer measures each speaker's volume. Someone is talking
-  once it passes the threshold, and stops 300 ms after it last did, so the
+  once it passes the threshold, and stops 600 ms after it last did, so the
   indicator doesn't flicker between words. The same runs on our own mic.
 - Only changes are reported, through a callback on the audio thread that must not
   block.

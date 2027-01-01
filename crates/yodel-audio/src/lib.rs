@@ -10,6 +10,7 @@ mod engine;
 mod jitter;
 mod mixer;
 mod sender;
+mod talking;
 
 pub use codec::{Encoder, Samples};
 pub use devices::Counters;
@@ -29,6 +30,15 @@ pub struct EncodedFrame {
     /// Last frame before the mic went off.
     pub end: bool,
     pub opus: Vec<u8>,
+}
+
+/// Where a voice comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Our own.
+    Microphone,
+    /// Another user, by ID.
+    Speaker(u64),
 }
 
 /// How well we are hearing one speaker.

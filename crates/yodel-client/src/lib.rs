@@ -178,9 +178,20 @@ impl Client {
         self.voice.mic()
     }
 
-    /// Turns the mic on or off, if it works. Returns its new state.
+    /// Turns the mic on or off, if it works. Turning it on ends deafening, so
+    /// that we never talk without hearing the answer. Returns its new state.
     pub fn set_mic(&self, on: bool) -> MicState {
         self.voice.set_mic(on)
+    }
+
+    pub fn is_deafened(&self) -> bool {
+        self.voice.is_deafened()
+    }
+
+    /// Silences everyone and turns the mic off, or lets us hear them again, which
+    /// leaves the mic off. Does nothing without voice.
+    pub fn set_deafened(&self, deafened: bool) {
+        self.voice.set_deafened(deafened);
     }
 
     /// How well we are hearing everyone in our channel who has spoken. Waits

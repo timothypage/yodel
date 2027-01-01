@@ -167,6 +167,8 @@ async fn the_mic_needs_voice() {
     let (tim, _events) = join(&addr, "tim").await;
     assert_eq!(tim.set_mic(true), MicState::Unavailable);
     assert_eq!(tim.mic(), MicState::Unavailable);
+    tim.set_deafened(true);
+    assert!(!tim.is_deafened());
     assert!(tim.voice_stats().is_empty());
 }
 

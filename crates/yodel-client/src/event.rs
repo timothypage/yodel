@@ -39,6 +39,13 @@ pub enum Event {
     Error {
         reason: String,
     },
+    /// Someone in our channel started or stopped talking. `user_id` is ours when
+    /// it is our mic. Everyone who started also stops, but for someone who has
+    /// just left, that can come after the news that they did.
+    Talking {
+        user_id: u64,
+        talking: bool,
+    },
     /// Voice won't come back until we reconnect.
     VoiceFailed {
         reason: String,

@@ -32,6 +32,8 @@ impl Screen {
             )),
             Event::ChannelCreated { channel } => Some(format!("* new channel #{}", channel.name)),
             Event::Error { reason } => Some(format!("* {reason}")),
+            // Would be far too much.
+            Event::Talking { .. } => None,
             // `History` picks what to show of these, and `chat` renders it.
             Event::Chat { .. } | Event::History { .. } => None,
             // These go to stderr.

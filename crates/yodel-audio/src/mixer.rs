@@ -1,6 +1,9 @@
 //! The listening half: turns everyone's frames into one stream of samples.
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    mem,
+};
 
 use anyhow::Result;
 
@@ -8,16 +11,21 @@ use crate::{
     EncodedFrame, FRAME_SAMPLES, SpeakerStats,
     codec::{Decoder, Samples},
     jitter::{JitterBuffer, Pop},
+    talking::TalkDetector,
 };
 
 #[derive(Default)]
 pub struct Mixer {
     speakers: BTreeMap<u64, Speaker>,
+    deafened: bool,
+    /// Who started or stopped talking, and hasn't been reported yet.
+    changes: Vec<(u64, bool)>,
 }
 
 struct Speaker {
     jitter: JitterBuffer,
     decoder: Decoder,
+    talking: TalkDetector,
 }
 
 impl Mixer {
@@ -28,6 +36,7 @@ impl Mixer {
             Entry::Vacant(entry) => entry.insert(Speaker {
                 jitter: JitterBuffer::default(),
                 decoder: Decoder::new()?,
+                talking: TalkDetector::default(),
             }),
         };
         speaker.jitter.push(frame);
@@ -35,14 +44,39 @@ impl Mixer {
     }
 
     pub fn remove(&mut self, from: u64) {
-        self.speakers.remove(&from);
+        if let Some(mut speaker) = self.speakers.remove(&from) {
+            let change = speaker.talking.stop();
+            self.changes.extend(change.map(|talking| (from, talking)));
+        }
+    }
+
+    pub fn remove_all(&mut self) {
+        while let Some((&from, _)) = self.speakers.first_key_value() {
+            self.remove(from);
+        }
+    }
+
+    /// While deafened, everything goes on as usual, except that it can't be
+    /// heard. So there is no old speech waiting afterwards.
+    pub fn set_deafened(&mut self, deafened: bool) {
+        self.deafened = deafened;
+    }
+
+    /// Returns who started (true) or stopped talking since the last call.
+    pub fn take_changes(&mut self) -> Vec<(u64, bool)> {
+        mem::take(&mut self.changes)
     }
 
     /// Produces the next 20 ms of playback.
     pub fn mix(&mut self) -> Samples {
         let mut mix = [0.0; FRAME_SAMPLES];
-        for speaker in self.speakers.values_mut() {
-            if let Some(samples) = speaker.next_samples() {
+        for (&from, speaker) in &mut self.speakers {
+            let samples = speaker.next_samples();
+            let change = speaker.talking.hear(samples.as_ref());
+            self.changes.extend(change.map(|talking| (from, talking)));
+            if let Some(samples) = samples
+                && !self.deafened
+            {
                 for (sum, sample) in mix.iter_mut().zip(samples) {
                     *sum += sample;
                 }
@@ -173,6 +207,65 @@ mod tests {
         }
         let expected = tenth_mix(&[speech(10, 1.0)]);
         assert_eq!(mixer.mix(), expected);
+    }
+
+    /// Mixes this many frames, and returns the last.
+    fn mix(mixer: &mut Mixer, frames: usize) -> Samples {
+        (0..frames).fold([0.0; FRAME_SAMPLES], |_, _| mixer.mix())
+    }
+
+    #[test]
+    fn reports_who_is_talking() {
+        let mut mixer = Mixer::default();
+        // Speaker 2 has the mic on, but is silent.
+        for (from, volume) in [(1, 1.0), (2, 0.0)] {
+            for frame in speech(10, volume) {
+                mixer.receive(from, frame).unwrap();
+            }
+        }
+        mix(&mut mixer, 5);
+        assert_eq!(mixer.take_changes(), [(1, true)]);
+        mix(&mut mixer, 20);
+        assert_eq!(mixer.take_changes(), []);
+        mix(&mut mixer, 20);
+        assert_eq!(mixer.take_changes(), [(1, false)]);
+    }
+
+    #[test]
+    fn removing_a_speaker_ends_their_talking() {
+        let mut mixer = Mixer::default();
+        for from in [1, 2] {
+            for frame in speech(10, 1.0) {
+                mixer.receive(from, frame).unwrap();
+            }
+        }
+        mix(&mut mixer, 5);
+        assert_eq!(mixer.take_changes(), [(1, true), (2, true)]);
+        mixer.remove(1);
+        assert_eq!(mixer.take_changes(), [(1, false)]);
+        mixer.remove_all();
+        assert_eq!(mixer.take_changes(), [(2, false)]);
+    }
+
+    #[test]
+    fn deafening_leaves_nothing_old_to_play() {
+        let (mut deafened, mut normal) = (Mixer::default(), Mixer::default());
+        deafened.set_deafened(true);
+        for (n, frame) in speech(100, 1.0).into_iter().enumerate() {
+            if n == 50 {
+                assert_eq!(deafened.take_changes(), [(1, true)]);
+                deafened.set_deafened(false);
+            }
+            deafened.receive(1, frame.clone()).unwrap();
+            normal.receive(1, frame).unwrap();
+            let (quiet, loud) = (deafened.mix(), normal.mix());
+            if n < 50 {
+                assert_eq!(quiet, [0.0; FRAME_SAMPLES]);
+            } else {
+                assert!(rms(&loud) > 0.1);
+                assert_eq!(quiet, loud);
+            }
+        }
     }
 
     #[test]
