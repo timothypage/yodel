@@ -1,7 +1,8 @@
 # Yodel
 
 A tiny, self-hostable voice + chat server for a handful of friends. One binary,
-one UDP port, no accounts. See [DESIGN.md](DESIGN.md) for the plan.
+one UDP port, no accounts. See [DESIGN.md](DESIGN.md) for the plan,
+and [how we work](docs/how-we-work.md) for how each version gets built.
 
 **Status: v2.** Voice and text chat in several channels, with saved history, from
 the terminal. The client's voice support is Linux only.
