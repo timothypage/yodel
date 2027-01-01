@@ -70,14 +70,14 @@ could pass the limit.
 
 ## 5. Channels in the CLI
 
-- [ ] Parse input into a command, chat, mic toggle, or error, in a function with no I/O
-- [ ] `/channels`, `/join`, `/create`, `/help`, and `//text`
-- [ ] Unknown commands and channels print an error and send nothing
-- [ ] `/join` switches channel when sent, not when confirmed
-- [ ] Turn the mic off before sending `Join`, and say so if it was on
-- [ ] `Voice::present` holds only people in our channel; `remove_speaker` when they leave it, or when we do
-- [ ] Show chat only from our channel; print moves, new channels, and `Error`
-- [ ] Tests: parsing; `/join` followed at once by chat sends it to the new channel
+- [x] Parse input into a command, chat, mic toggle, or error, in a function with no I/O
+- [x] `/channels`, `/join`, `/create`, `/help`, and `//text`
+- [x] Unknown commands and channels print an error and send nothing
+- [x] `/join` switches channel when sent, not when confirmed
+- [x] Turn the mic off before sending `Join`, and say so if it was on
+- [x] `Voice::present` holds only people in our channel; `remove_speaker` when they leave it, or when we do
+- [x] Show chat only from our channel; print moves, new channels, and `Error`
+- [x] Tests: parsing; `/join` followed at once by chat sends it to the new channel
 
 The input and receiving tasks now both need the current channel and the channel
 list. Share one small struct behind a mutex, as `Voice` does, not the whole

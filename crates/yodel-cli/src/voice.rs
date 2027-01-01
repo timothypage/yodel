@@ -1,7 +1,6 @@
 //! Connects the audio engine to the network.
 
 use std::{
-    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -12,9 +11,9 @@ use std::{
 use anyhow::{Context, Result};
 use quinn::Connection;
 use yodel_audio::{AudioEngine, EncodedFrame};
-use yodel_proto::{RelayedVoice, ServerMsg, User, VoiceFrame};
+use yodel_proto::{RelayedVoice, ServerMsg, VoiceFrame};
 
-use crate::screen::sanitize;
+use crate::roster::Roster;
 
 const STATS_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -24,14 +23,14 @@ pub struct Voice {
     /// Set once a device has failed. Voice doesn't come back after that.
     failed: Arc<AtomicBool>,
     mic_on: AtomicBool,
-    /// Nicknames of everyone here, by user ID. Held while passing voice to the engine, so
-    /// that a straggling datagram can't bring back someone who has just left.
-    present: Mutex<HashMap<u64, String>>,
+    /// Stays locked while passing voice to the engine, so that a straggling
+    /// datagram can't bring back someone who has just left the channel.
+    roster: Arc<Mutex<Roster>>,
 }
 
 impl Voice {
     /// Opens the microphone and speakers, with the mic off.
-    pub fn start(connection: Connection, users: &[User]) -> Result<Self> {
+    pub fn start(connection: Connection, roster: Arc<Mutex<Roster>>) -> Result<Self> {
         let failed = Arc::new(AtomicBool::new(false));
         let engine = AudioEngine::start(move |frame| send(&connection, &frame), {
             let failed = failed.clone();
@@ -42,19 +41,23 @@ impl Voice {
             }
         })
         .context("could not start audio (use --no-audio for text chat only)")?;
-        Ok(Self::new(Some(engine), failed, users))
+        Ok(Self::new(Some(engine), failed, roster))
     }
 
-    pub fn disabled(users: &[User]) -> Self {
-        Self::new(None, Arc::default(), users)
+    pub fn disabled(roster: Arc<Mutex<Roster>>) -> Self {
+        Self::new(None, Arc::default(), roster)
     }
 
-    fn new(engine: Option<AudioEngine>, failed: Arc<AtomicBool>, users: &[User]) -> Self {
+    fn new(
+        engine: Option<AudioEngine>,
+        failed: Arc<AtomicBool>,
+        roster: Arc<Mutex<Roster>>,
+    ) -> Self {
         Self {
             engine,
             failed,
             mic_on: AtomicBool::new(false),
-            present: Mutex::new(users.iter().map(name_by_id).collect()),
+            roster,
         }
     }
 
@@ -77,27 +80,35 @@ impl Voice {
         })
     }
 
-    pub fn mute(&self) {
-        self.mic_on.store(false, Relaxed);
+    /// Turns the mic off. Returns whether it was on.
+    pub fn mute(&self) -> bool {
         if let Some(engine) = &self.engine {
             engine.set_transmitting(false);
         }
+        self.mic_on.swap(false, Relaxed) && !self.failed.load(Relaxed)
     }
 
-    /// Keeps track of who is here.
+    /// Updates the roster, and stops playing anyone who has left our channel.
     pub fn observe(&self, msg: &ServerMsg) {
-        match msg {
-            ServerMsg::UserJoined { user } => {
-                self.present.lock().unwrap().extend([name_by_id(user)]);
+        let mut roster = self.roster.lock().unwrap();
+        let silenced = roster.apply(msg);
+        self.remove_speakers(silenced);
+    }
+
+    /// Moves us to another channel in the roster, and stops playing everyone in
+    /// the old one.
+    pub fn move_to(&self, channel_id: u64) {
+        let mut roster = self.roster.lock().unwrap();
+        let silenced = roster.move_to(channel_id);
+        self.remove_speakers(silenced);
+    }
+
+    /// Call with the roster locked.
+    fn remove_speakers(&self, user_ids: impl IntoIterator<Item = u64>) {
+        if let Some(engine) = &self.engine {
+            for user_id in user_ids {
+                engine.remove_speaker(user_id);
             }
-            ServerMsg::UserLeft { user_id } => {
-                let mut present = self.present.lock().unwrap();
-                present.remove(user_id);
-                if let Some(engine) = &self.engine {
-                    engine.remove_speaker(*user_id);
-                }
-            }
-            _ => {}
         }
     }
 
@@ -108,9 +119,12 @@ impl Voice {
         loop {
             tokio::time::sleep(STATS_INTERVAL).await;
             for speaker in engine.stats() {
-                let present = self.present.lock().unwrap();
-                let Some(name) = present.get(&speaker.from) else {
-                    continue; // just left
+                let name = {
+                    let roster = self.roster.lock().unwrap();
+                    if !roster.hears(speaker.from) {
+                        continue; // just left
+                    }
+                    roster.nickname(speaker.from)
                 };
                 let j = speaker.jitter;
                 let underruns = engine.counters().underruns.load(Relaxed);
@@ -130,8 +144,8 @@ impl Voice {
             let Ok(RelayedVoice { from, frame }) = RelayedVoice::decode(&datagram) else {
                 continue;
             };
-            let present = self.present.lock().unwrap();
-            if present.contains_key(&from) {
+            let roster = self.roster.lock().unwrap();
+            if roster.hears(from) {
                 let frame = EncodedFrame {
                     seq: frame.seq,
                     end: frame.end,
@@ -141,10 +155,6 @@ impl Voice {
             }
         }
     }
-}
-
-fn name_by_id(user: &User) -> (u64, String) {
-    (user.id, sanitize(&user.nickname))
 }
 
 /// Runs on the audio thread. Neither step waits, and a frame that can't be sent

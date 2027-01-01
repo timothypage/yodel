@@ -1,20 +1,26 @@
 mod addr;
+mod input;
 mod net;
+mod roster;
 mod screen;
 mod voice;
 
-use std::{io::ErrorKind, sync::Arc, time::Duration};
+use std::{
+    io::ErrorKind,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use jiff::tz::TimeZone;
 use quinn::{Connection, ConnectionError, RecvStream, SendStream};
 use tokio::{sync::mpsc, time::timeout};
-use yodel_proto::{
-    ClientMsg, LOBBY_ID, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, User, read_msg, write_msg,
-};
+use yodel_proto::{ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, read_msg, write_msg};
 
 use addr::ServerAddr;
+use input::Input;
+use roster::Roster;
 use screen::{Screen, sanitize};
 use voice::Voice;
 
@@ -53,16 +59,19 @@ async fn main() -> Result<()> {
 
     let (endpoint, connection) = net::connect(&args.server).await?;
     let (mut send, mut recv) = connection.open_bi().await?;
-    let (user_id, users) = timeout(WELCOME_TIMEOUT, say_hello(&mut send, &mut recv, args.nick))
+    let roster = timeout(WELCOME_TIMEOUT, say_hello(&mut send, &mut recv, args.nick))
         .await
         .context("the server did not answer")??;
-    let mut screen = Screen::new(TimeZone::system());
-    println!("{}", screen.welcome(user_id, &users));
+    // From here on others can see us, so Ctrl-C must say goodbye.
+    let interrupted = interrupted()?;
+    let screen = Screen::new(TimeZone::system());
+    println!("{}", screen::welcome(&roster));
+    let roster = Arc::new(Mutex::new(roster));
 
     let voice = if args.no_audio {
-        Ok(Voice::disabled(&users))
+        Ok(Voice::disabled(roster.clone()))
     } else {
-        Voice::start(connection.clone(), &users)
+        Voice::start(connection.clone(), roster.clone())
     };
     let result = match voice.map(Arc::new) {
         Ok(voice) => {
@@ -70,7 +79,10 @@ async fn main() -> Result<()> {
                 let voice = voice.clone();
                 tokio::spawn(async move { voice.print_stats().await });
             }
-            run(&connection, send, recv, screen, voice).await
+            tokio::select! {
+                result = run(&connection, send, recv, screen, voice, &roster) => result,
+                () = interrupted => Ok(()),
+            }
         }
         Err(e) => Err(e),
     };
@@ -82,13 +94,29 @@ async fn main() -> Result<()> {
     result
 }
 
-/// Chats and talks until something ends the session.
+/// Starts listening for Ctrl-C right away, unlike `tokio::signal::ctrl_c`, which
+/// waits until it is first polled. The result completes on Ctrl-C.
+fn interrupted() -> Result<impl Future<Output = ()>> {
+    #[cfg(unix)]
+    let mut signal = {
+        use tokio::signal::unix::{SignalKind, signal};
+        signal(SignalKind::interrupt())?
+    };
+    #[cfg(windows)]
+    let mut signal = tokio::signal::windows::ctrl_c()?;
+    Ok(async move {
+        signal.recv().await;
+    })
+}
+
+/// Chats and talks until the server goes away or input ends (Ctrl-D).
 async fn run(
     connection: &Connection,
     send: SendStream,
     mut recv: RecvStream,
-    mut screen: Screen,
+    screen: Screen,
     voice: Arc<Voice>,
+    roster: &Mutex<Roster>,
 ) -> Result<()> {
     if voice.is_enabled() {
         println!("* mic off — press Enter to talk");
@@ -100,12 +128,10 @@ async fn run(
         async move { voice.receive(&connection).await }
     });
 
-    // Three ways to end: the server goes away, Ctrl-C, or end of input (Ctrl-D).
     tokio::select! {
-        result = print_messages(&mut recv, &mut screen, &voice, connection) => result,
-        _ = tokio::signal::ctrl_c() => Ok(()),
+        result = print_messages(&mut recv, &screen, &voice, roster, connection) => result,
         () = async {
-            send_lines(send, read_stdin(), &voice).await;
+            handle_input(send, read_stdin(), &voice, roster).await;
             voice.mute();
             // The server hangs up once it has read everything we sent, which
             // ends `print_messages`. Closing sooner could lose messages.
@@ -117,15 +143,17 @@ async fn run(
 /// Prints messages until the connection ends. An ordinary goodbye is `Ok`.
 async fn print_messages(
     recv: &mut RecvStream,
-    screen: &mut Screen,
+    screen: &Screen,
     voice: &Voice,
+    roster: &Mutex<Roster>,
     connection: &Connection,
 ) -> Result<()> {
     let ended = loop {
         match read_msg(recv).await {
             Ok(Some(msg)) => {
+                let line = screen.render(&msg, &roster.lock().unwrap());
                 voice.observe(&msg);
-                if let Some(line) = screen.render(msg) {
+                if let Some(line) = line {
                     println!("{line}");
                 }
             }
@@ -175,47 +203,106 @@ fn read_stdin() -> mpsc::Receiver<String> {
     rx
 }
 
-/// Sends each input line as chat, except that an empty line toggles the mic. Then finishes the stream, which tells the
-/// server we are leaving. Stops quietly if the connection is lost,
+/// Carries out each input line until input ends. Then finishes the stream, which
+/// tells the server we are leaving. Stops quietly if the connection is lost,
 /// because the receiving side reports that.
-async fn send_lines(mut send: SendStream, mut lines: mpsc::Receiver<String>, voice: &Voice) {
-    while let Some(text) = lines.recv().await {
-        if text.is_empty()
-            && let Some(line) = voice.toggle_mic()
-        {
-            println!("{line}");
-        }
-        if text.trim().is_empty() {
-            continue;
-        }
-        if text.len() > MAX_CHAT_BYTES {
-            eprintln!("* not sent: message is longer than {MAX_CHAT_BYTES} bytes");
-            continue;
-        }
-        let msg = ClientMsg::Chat {
-            channel_id: LOBBY_ID,
-            text,
+async fn handle_input(
+    mut send: SendStream,
+    mut lines: mpsc::Receiver<String>,
+    voice: &Voice,
+    roster: &Mutex<Roster>,
+) {
+    while let Some(line) = lines.recv().await {
+        let msg = match input::parse(&line) {
+            Input::Chat(text) if text.len() > MAX_CHAT_BYTES => {
+                eprintln!("* not sent: message is longer than {MAX_CHAT_BYTES} bytes");
+                None
+            }
+            Input::Chat(text) => Some(ClientMsg::Chat {
+                channel_id: roster.lock().unwrap().channel_id(),
+                text: text.to_string(),
+            }),
+            Input::ToggleMic => {
+                if let Some(line) = voice.toggle_mic() {
+                    println!("{line}");
+                }
+                None
+            }
+            Input::Channels => {
+                let list = roster.lock().unwrap().list();
+                println!("{list}");
+                None
+            }
+            Input::Join(name) => join(&name, voice, roster),
+            Input::Create(name) => Some(ClientMsg::CreateChannel { name }),
+            Input::Help => {
+                println!("{}", input::HELP);
+                None
+            }
+            Input::Nothing => None,
+            Input::Invalid(reason) => {
+                eprintln!("* {}", sanitize(&reason));
+                None
+            }
         };
-        if write_msg(&mut send, &msg).await.is_err() {
+        if let Some(msg) = msg
+            && write_msg(&mut send, &msg).await.is_err()
+        {
             return;
         }
     }
     let _ = send.finish();
 }
 
-/// Returns our user ID and everyone present, including us.
+/// Moves us to a channel, and returns the request to send. We don't wait for the
+/// server to confirm, so that a line typed right after this goes to the new
+/// channel.
+fn join(name: &str, voice: &Voice, roster: &Mutex<Roster>) -> Option<ClientMsg> {
+    let (found, current) = {
+        let roster = roster.lock().unwrap();
+        (roster.find_channel(name), roster.channel_id())
+    };
+    let Some(channel_id) = found else {
+        eprintln!("* there is no #{name} (see /channels, or /create it)");
+        return None;
+    };
+    if channel_id == current {
+        println!("* you are already in #{name}");
+        return None;
+    }
+    // Before moving, so that nobody there hears us by accident.
+    if voice.mute() {
+        println!("* mic off");
+    }
+    voice.move_to(channel_id);
+    println!("* you are in #{name}");
+    Some(ClientMsg::Join { channel_id })
+}
+
+/// Returns everyone present, including us, and the channels.
 async fn say_hello(
     send: &mut SendStream,
     recv: &mut RecvStream,
     nickname: String,
-) -> Result<(u64, Vec<User>)> {
+) -> Result<Roster> {
     let hello = ClientMsg::Hello {
         proto_version: PROTO_VERSION,
         nickname,
     };
     write_msg(send, &hello).await?;
     match read_msg(recv).await? {
-        Some(ServerMsg::Welcome { user_id, users, .. }) => Ok((user_id, users)),
+        Some(ServerMsg::Welcome {
+            user_id,
+            users,
+            channels,
+        }) => {
+            // The roster relies on this.
+            ensure!(
+                users.iter().any(|u| u.id == user_id),
+                "the server left us out of its user list"
+            );
+            Ok(Roster::new(user_id, users, channels))
+        }
         Some(ServerMsg::Rejected { reason }) => bail!("server refused: {}", sanitize(&reason)),
         Some(_) => bail!("unexpected reply from the server"),
         None => bail!("the server hung up without answering"),

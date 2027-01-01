@@ -54,7 +54,26 @@ impl Cli {
         };
         assert_eq!(cli.line(PROMPT).await, format!("* connected as {nick}"));
         cli.line(PROMPT).await;
+        assert!(cli.line(PROMPT).await.starts_with("* you are in #lobby"));
         cli
+    }
+
+    async fn type_line(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().unwrap();
+        stdin.write_all(line.as_bytes()).await.unwrap();
+        stdin.write_all(b"\n").await.unwrap();
+    }
+
+    /// Checks the next lines. Chat is compared without its timestamp.
+    async fn expect(&mut self, expected: &[&str]) {
+        for expected in expected {
+            let line = self.line(PROMPT).await;
+            let text = match line.split_once("] ") {
+                Some((_time, text)) if line.starts_with('[') => text,
+                _ => &line,
+            };
+            assert_eq!(text, *expected);
+        }
     }
 
     async fn line(&mut self, limit: Duration) -> String {
@@ -124,6 +143,56 @@ async fn blank_lines_do_nothing_without_audio() {
         let line = cli.line(PROMPT).await;
         assert!(line.ends_with(" nova: hi"), "{line}");
     }
+}
+
+#[tokio::test]
+async fn channels_are_separate_conversations() {
+    let (addr, _stop) = start_server();
+    let (mut tim, mut nova) = tim_and_nova(&addr).await;
+
+    tim.type_line("/create Chess").await;
+    for cli in [&mut tim, &mut nova] {
+        cli.expect(&["* new channel #chess"]).await;
+    }
+
+    // Typed in one go: the chat must already go to the new channel.
+    nova.type_line("/join #chess\nin chess").await;
+    nova.expect(&["* you are in #chess", "nova: in chess"])
+        .await;
+    tim.expect(&["* nova moved to #chess"]).await;
+    tim.type_line("in lobby\n/channels").await;
+    // In either order, because only the chat goes through the server.
+    let mut lines = Vec::new();
+    for _ in 0..3 {
+        lines.push(tim.line(PROMPT).await);
+    }
+    assert!(lines.contains(&"* #lobby (you are here): tim".to_string()));
+    assert!(lines.contains(&"* #chess: nova".to_string()));
+    assert!(lines.iter().any(|l| l.ends_with("] tim: in lobby")));
+
+    // Neither saw the other's message in between.
+    tim.type_line("/join chess\nhi").await;
+    tim.expect(&["* you are in #chess", "tim: hi"]).await;
+    nova.expect(&["* tim moved to #chess", "tim: hi"]).await;
+}
+
+#[tokio::test]
+async fn mistyped_commands_are_not_sent() {
+    let (addr, _stop) = start_server();
+    let (mut tim, mut nova) = tim_and_nova(&addr).await;
+    nova.type_line("/jion chess\n/join nowhere\n/create\n//ok")
+        .await;
+    tim.expect(&["nova: /ok"]).await;
+    nova.expect(&["nova: /ok"]).await;
+
+    nova.stdin = None;
+    let (success, stderr) = nova.exit().await;
+    assert!(success);
+    let errors: Vec<_> = stderr.lines().collect();
+    assert_eq!(errors.len(), 3, "{stderr}");
+    assert!(errors[0].starts_with("* unknown command /jion"));
+    assert!(errors[1].starts_with("* there is no #nowhere"));
+    assert_eq!(errors[2], "* usage: /create NAME");
 }
 
 /// An empty ALSA configuration has no devices, whatever this machine has.

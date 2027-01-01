@@ -1,78 +1,60 @@
 //! Turns server messages into lines of terminal output.
 
-use std::collections::HashMap;
-
 use jiff::{Timestamp, tz::TimeZone};
-use yodel_proto::{ServerMsg, User};
+use yodel_proto::{Message, ServerMsg};
+
+use crate::roster::Roster;
 
 pub struct Screen {
     time_zone: TimeZone,
-    /// Departures carry only a user ID, so remember who is who.
-    nicknames: HashMap<u64, String>,
 }
 
 impl Screen {
     pub fn new(time_zone: TimeZone) -> Self {
-        Self {
-            time_zone,
-            nicknames: HashMap::new(),
-        }
+        Self { time_zone }
     }
 
-    /// Describes who is here. The server may have changed our nickname, so this
-    /// shows the final one.
-    pub fn welcome(&mut self, user_id: u64, users: &[User]) -> String {
-        let mut others = Vec::new();
-        for user in users {
-            let nickname = self.remember(user);
-            if user.id != user_id {
-                others.push(nickname);
-            }
-        }
-        let others = if others.is_empty() {
-            "nobody else is here yet".to_string()
-        } else {
-            format!("also here: {}", others.join(", "))
-        };
-        format!("* connected as {}\n* {others}", self.nickname(user_id))
-    }
-
-    /// Returns the line to print, if the message calls for one.
-    pub fn render(&mut self, msg: ServerMsg) -> Option<String> {
+    /// Returns the line to print, if the message calls for one. `roster` must
+    /// not have taken in the message yet, or we couldn't name who just left.
+    pub fn render(&self, msg: &ServerMsg, roster: &Roster) -> Option<String> {
         match msg {
-            ServerMsg::Chat { message } => Some(format!(
-                "[{}] {}: {}",
-                self.clock(message.ts_unix_ms),
-                sanitize(&message.author),
-                sanitize(&message.text)
-            )),
-            ServerMsg::UserJoined { user } => Some(format!("* {} joined", self.remember(&user))),
-            ServerMsg::UserLeft { user_id } => {
-                let line = format!("* {} left", self.nickname(user_id));
-                self.nicknames.remove(&user_id);
-                Some(line)
+            ServerMsg::Chat { message } => {
+                (message.channel_id == roster.channel_id()).then(|| self.chat(message))
             }
-            ServerMsg::Error { reason } => Some(format!("* {}", sanitize(&reason))),
-            // Not shown until the CLI has channels and history.
-            ServerMsg::UserMoved { .. }
-            | ServerMsg::ChannelCreated { .. }
-            | ServerMsg::History { .. } => None,
+            ServerMsg::UserJoined { user } => {
+                Some(format!("* {} joined", sanitize(&user.nickname)))
+            }
+            ServerMsg::UserLeft { user_id } => {
+                Some(format!("* {} left", roster.nickname(*user_id)))
+            }
+            // We were told about our own move when we asked for it.
+            ServerMsg::UserMoved { user_id, .. } if *user_id == roster.user_id() => None,
+            ServerMsg::UserMoved {
+                user_id,
+                channel_id,
+            } => Some(format!(
+                "* {} moved to {}",
+                roster.nickname(*user_id),
+                roster.channel_name(*channel_id)
+            )),
+            ServerMsg::ChannelCreated { channel } => {
+                Some(format!("* new channel #{}", sanitize(&channel.name)))
+            }
+            ServerMsg::Error { reason } => Some(format!("* {}", sanitize(reason))),
+            // Not requested yet.
+            ServerMsg::History { .. } => None,
             // Only meaningful as the reply to Hello.
             ServerMsg::Welcome { .. } | ServerMsg::Rejected { .. } => None,
         }
     }
 
-    fn remember(&mut self, user: &User) -> String {
-        let nickname = sanitize(&user.nickname);
-        self.nicknames.insert(user.id, nickname.clone());
-        nickname
-    }
-
-    fn nickname(&self, user_id: u64) -> String {
-        match self.nicknames.get(&user_id) {
-            Some(nickname) => nickname.clone(),
-            None => format!("user #{user_id}"),
-        }
+    fn chat(&self, message: &Message) -> String {
+        format!(
+            "[{}] {}: {}",
+            self.clock(message.ts_unix_ms),
+            sanitize(&message.author),
+            sanitize(&message.text)
+        )
     }
 
     fn clock(&self, ts_unix_ms: u64) -> String {
@@ -88,6 +70,22 @@ impl Screen {
     }
 }
 
+/// Describes who and where we are. The server may have changed our nickname, so
+/// this shows the final one.
+pub fn welcome(roster: &Roster) -> String {
+    let others = roster.others();
+    let others = if others.is_empty() {
+        "nobody else is here yet".to_string()
+    } else {
+        format!("also here: {}", others.join(", "))
+    };
+    format!(
+        "* connected as {}\n* {others}\n* you are in {} — /help lists the commands",
+        roster.nickname(roster.user_id()),
+        roster.channel_name(roster.channel_id())
+    )
+}
+
 /// Removes control characters, so remote text can't move the cursor, fake other
 /// lines, or otherwise drive the terminal.
 pub fn sanitize(text: &str) -> String {
@@ -99,9 +97,11 @@ pub fn sanitize(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use yodel_proto::{LOBBY_ID, Message};
+    use yodel_proto::{Channel, LOBBY_ID, User};
 
     use super::*;
+
+    const CHESS: u64 = 2;
 
     fn user(id: u64, nickname: &str) -> User {
         User {
@@ -111,12 +111,25 @@ mod tests {
         }
     }
 
-    fn chat(author: &str, text: &str, ts_unix_ms: u64) -> ServerMsg {
+    fn channel(id: u64, name: &str) -> Channel {
+        Channel {
+            id,
+            name: name.into(),
+        }
+    }
+
+    /// We are user 1, in the lobby.
+    fn roster(users: &[User]) -> Roster {
+        let channels = vec![channel(LOBBY_ID, "lobby"), channel(CHESS, "chess")];
+        Roster::new(1, users.to_vec(), channels)
+    }
+
+    fn chat(channel_id: u64, text: &str, ts_unix_ms: u64) -> ServerMsg {
         ServerMsg::Chat {
             message: Message {
                 id: 1,
-                channel_id: LOBBY_ID,
-                author: author.into(),
+                channel_id,
+                author: "nova".into(),
                 text: text.into(),
                 ts_unix_ms,
             },
@@ -124,42 +137,60 @@ mod tests {
     }
 
     #[test]
-    fn welcome_shows_our_final_name_and_the_others() {
-        let mut screen = Screen::new(TimeZone::UTC);
+    fn welcome_shows_our_final_name_the_others_and_our_channel() {
         assert_eq!(
-            screen.welcome(1, &[user(1, "tim-2")]),
-            "* connected as tim-2\n* nobody else is here yet"
+            welcome(&roster(&[user(1, "tim-2")])),
+            "* connected as tim-2\n* nobody else is here yet\n* you are in #lobby — /help lists the commands"
         );
-        assert_eq!(
-            screen.welcome(1, &[user(0, "tim"), user(1, "tim-2"), user(2, "nova")]),
-            "* connected as tim-2\n* also here: tim, nova"
-        );
+        let users = [user(0, "tim"), user(1, "tim-2"), user(2, "nova")];
+        let text = welcome(&roster(&users));
+        assert!(text.contains("* also here: tim, nova\n"), "{text}");
     }
 
     #[test]
     fn renders_a_conversation() {
-        let mut screen = Screen::new(TimeZone::UTC);
-        let user = user(7, "nova");
+        let screen = Screen::new(TimeZone::UTC);
+        let mut roster = roster(&[user(1, "tim")]);
         let ts = (14 * 3600 + 2 * 60 + 11) * 1000;
+        let moved = |user_id, channel_id| ServerMsg::UserMoved {
+            user_id,
+            channel_id,
+        };
+        let games = channel(3, "games");
         let lines = [
-            (ServerMsg::UserJoined { user }, "* nova joined"),
-            (chat("nova", "hello", ts), "[14:02:11] nova: hello"),
-            (ServerMsg::UserLeft { user_id: 7 }, "* nova left"),
-            (ServerMsg::UserLeft { user_id: 7 }, "* user #7 left"),
             (
-                chat("nova", "bad clock", u64::MAX),
-                "[??:??:??] nova: bad clock",
+                ServerMsg::UserJoined {
+                    user: user(7, "nova"),
+                },
+                Some("* nova joined"),
+            ),
+            (chat(LOBBY_ID, "hello", ts), Some("[14:02:11] nova: hello")),
+            (chat(CHESS, "elsewhere", ts), None),
+            (moved(7, CHESS), Some("* nova moved to #chess")),
+            (moved(1, LOBBY_ID), None),
+            (
+                ServerMsg::ChannelCreated { channel: games },
+                Some("* new channel #games"),
+            ),
+            (moved(7, 3), Some("* nova moved to #games")),
+            (ServerMsg::UserLeft { user_id: 7 }, Some("* nova left")),
+            (ServerMsg::UserLeft { user_id: 7 }, Some("* user #7 left")),
+            (
+                chat(LOBBY_ID, "bad clock", u64::MAX),
+                Some("[??:??:??] nova: bad clock"),
             ),
         ];
         for (msg, expected) in lines {
-            assert_eq!(screen.render(msg).as_deref(), Some(expected));
+            assert_eq!(screen.render(&msg, &roster).as_deref(), expected);
+            let _ = roster.apply(&msg);
         }
     }
 
     #[test]
     fn shows_local_time() {
-        let mut screen = Screen::new(TimeZone::fixed(jiff::tz::offset(2)));
-        let line = screen.render(chat("nova", "hi", 0)).unwrap();
+        let screen = Screen::new(TimeZone::fixed(jiff::tz::offset(2)));
+        let roster = roster(&[user(1, "tim")]);
+        let line = screen.render(&chat(LOBBY_ID, "hi", 0), &roster).unwrap();
         assert!(line.starts_with("[02:00:00]"), "{line}");
     }
 
