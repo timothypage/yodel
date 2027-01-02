@@ -123,8 +123,35 @@ textarea {
   padding: 1rem;
 }
 
+.channels-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.create-channel {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.create-channel label {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.create-channel input {
+  width: 100%;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+}
+
 .sidebar h2 {
-  margin: 0 0 0.5rem;
+  margin: 0;
   color: var(--muted);
   font-size: 0.9rem;
 }
@@ -141,8 +168,41 @@ textarea {
 
 .channel {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
+  /* The names line up with the heading. */
+  width: calc(100% + 1rem);
+  margin: 0 -0.5rem;
+  padding: 0.15rem 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
   font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.channel:hover {
+  background: var(--background);
+}
+
+.channel[aria-current] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.channel[aria-current] .here {
+  color: inherit;
+}
+
+.unread {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .here {
@@ -172,7 +232,7 @@ textarea {
   border-top: 1px solid var(--border);
 }
 
-.self button {
+.small {
   flex: none;
   padding: 0.25rem 0.6rem;
   border: 1px solid var(--border);
@@ -184,6 +244,10 @@ textarea {
 }
 
 .notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   margin: 1rem;
   padding: 0.6rem 0.9rem;
   border: 1px solid var(--border);
@@ -206,11 +270,43 @@ textarea {
   min-height: 0;
 }
 
-.chat h2 {
-  margin: 0;
-  padding: 0.75rem 1rem;
+.chat-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  /* As tall with a button as without. */
+  min-height: 3.25rem;
+  padding: 0 1rem;
   border-bottom: 1px solid var(--border);
+}
+
+.chat-header h2 {
+  margin: 0 auto 0 0;
   font-size: 1rem;
+}
+
+.elsewhere {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* The sidebar says it too, and the channel's name needs the room. */
+@media (max-width: 40rem) {
+  .elsewhere {
+    display: none;
+  }
+}
+
+.join {
+  flex: none;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.9rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .messages {
@@ -319,4 +415,11 @@ textarea {
   background: var(--surface);
   color: var(--text);
   resize: none;
+}
+
+/* A long channel name would otherwise wrap, and be cut off. */
+.composer textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

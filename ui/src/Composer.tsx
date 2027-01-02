@@ -4,19 +4,23 @@ import { errorText, sendChat } from "./backend";
 import { tooLongBy } from "./message";
 
 interface Props {
+  /** Gets the text field. */
+  ref: (element: HTMLTextAreaElement) => void;
   channelId: number;
   channelName: string;
+  /** Kept by the parent, as it has to outlive this. */
+  text: string;
+  setText: (text: string) => void;
   /** Called just before sending. */
   onSend: () => void;
 }
 
 export function Composer(props: Props) {
-  const [text, setText] = createSignal("");
   const [error, setError] = createSignal<string>();
   let input!: HTMLTextAreaElement;
 
   /** What would be sent. */
-  const message = () => text().trim();
+  const message = () => props.text.trim();
   const problem = () => {
     const excess = tooLongBy(message());
     if (!excess) return error();
@@ -39,13 +43,14 @@ export function Composer(props: Props) {
     const sent = message();
     if (!sent || tooLongBy(sent)) return;
     // At once, or what is typed in the meantime would be lost.
-    setText("");
+    props.setText("");
     setError(undefined);
     props.onSend();
     try {
       await sendChat(props.channelId, sent);
     } catch (e) {
-      setText((typed) => (typed ? `${sent}\n${typed}` : sent));
+      // This may be gone by now, if another channel is viewed, but not the draft.
+      props.setText(props.text ? `${sent}\n${props.text}` : sent);
       setError(`Not sent: ${errorText(e)}`);
     }
   }
@@ -61,14 +66,17 @@ export function Composer(props: Props) {
         {/* Makes the field as tall as the text. Measuring the textarea instead
             means shrinking it for a moment, which scrolls the messages. */}
         <div class="copy" aria-hidden="true">
-          {`${text()}\u200b`}
+          {`${props.text}\u200b`}
         </div>
         <textarea
-          ref={input}
+          ref={(element) => {
+            input = element;
+            props.ref(element);
+          }}
           rows={1}
-          value={text()}
+          value={props.text}
           onInput={(e) => {
-            setText(e.currentTarget.value);
+            props.setText(e.currentTarget.value);
             setError(undefined);
           }}
           onKeyDown={onKeyDown}

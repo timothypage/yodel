@@ -14,6 +14,12 @@ export interface Connection {
   voiceProblem: string | null;
   /** By channel ID. Only has channels with something to remember. */
   chats: Record<number, Chat>;
+  /** The channel whose chat is shown. We don't have to be in it. */
+  viewed: number;
+  /** Channels that got messages while we weren't viewing them. */
+  unread: number[];
+  /** The last thing that went wrong, until dismissed. */
+  error: string | null;
 }
 
 /** What we have of a channel's chat: everything from some message onwards. */
@@ -55,6 +61,12 @@ export function loadingOlder(connection: Connection, channelId: number): Connect
   return withChat(connection, channelId, { older: "loading" });
 }
 
+/** Shows a channel's chat, without moving there. */
+export function view(connection: Connection, channelId: number): Connection {
+  const unread = connection.unread.filter((id) => id !== channelId);
+  return { ...connection, viewed: channelId, unread };
+}
+
 /**
  * Takes in an update. Returns `undefined` when not connected.
  *
@@ -67,7 +79,17 @@ export function apply(
 ): Connection | undefined {
   if (update.type === "snapshot") {
     const { userId, users, channels, voiceProblem } = update;
-    return { userId, users, channels, voiceProblem, chats: {} };
+    const viewed = users.find((user) => user.id === userId)?.channelId ?? 0;
+    return {
+      userId,
+      users,
+      channels,
+      voiceProblem,
+      chats: {},
+      viewed,
+      unread: [],
+      error: null,
+    };
   }
   if (!connection) return undefined;
   switch (update.type) {
@@ -87,19 +109,26 @@ export function apply(
       return undefined;
     case "chat": {
       const { message } = update;
-      const { messages } = chatIn(connection, message.channelId);
-      return withChat(connection, message.channelId, { messages: merge(messages, [message]) });
+      const { channelId } = message;
+      const { messages } = chatIn(connection, channelId);
+      const changed = withChat(connection, channelId, { messages: merge(messages, [message]) });
+      const { viewed, unread } = connection;
+      if (channelId === viewed || unread.includes(channelId)) return changed;
+      return { ...changed, unread: [...unread, channelId] };
     }
     case "history": {
       const { channelId, messages, more } = update;
       const failed = more && messages.length === 0;
-      return withChat(connection, channelId, {
+      const changed = withChat(connection, channelId, {
         messages: merge(chatIn(connection, channelId).messages, messages),
         older: failed ? "failed" : more ? "some" : "none",
       });
+      // The error just before this was about it, and the chat says so itself.
+      return failed ? { ...changed, error: null } : changed;
     }
-    // Not shown yet.
     case "error":
+      return { ...connection, error: update.reason };
+    // Not shown yet.
     case "talking":
       return connection;
   }

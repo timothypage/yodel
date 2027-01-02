@@ -7,6 +7,8 @@
     "allow-disconnect",
     "allow-subscribe",
     "allow-send-chat",
-    "allow-get-history"
+    "allow-get-history",
+    "allow-join",
+    "allow-create-channel"
   ]
 }

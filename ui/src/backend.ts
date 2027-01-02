@@ -36,6 +36,19 @@ export function getHistory(channelId: number, before: number | null): Promise<vo
   return invoke("get_history", { channelId, before });
 }
 
+/** Moves us to a channel, which turns the mic off. */
+export function join(channelId: number): Promise<void> {
+  return invoke("join", { channelId });
+}
+
+/**
+ * Asks for a new channel. Rejects if the name can't be right. Otherwise the
+ * subscriber gets a `channelCreated`, or an `error` if the server refused.
+ */
+export function createChannel(name: string): Promise<void> {
+  return invoke("create_channel", { name });
+}
+
 /** What to show when a call fails. Rust sends its errors as plain strings. */
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

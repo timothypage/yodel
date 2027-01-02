@@ -92,12 +92,13 @@ the first message.
 
 ## 6. Channels
 
-- [ ] Clicking a channel shows its chat; Join moves us there
-- [ ] Make clear which channel is viewed, and which one we are in
-- [ ] Create a channel, with the server's errors shown beside the field
-- [ ] Unread marks, cleared on viewing
-- [ ] Vitest: unread marks, people moving and leaving
-- [ ] Playwright: viewing without joining, joining, creating, a taken name
+- [x] Clicking a channel shows its chat; Join moves us there
+- [x] Make clear which channel is viewed, and which one we are in
+- [x] Create a channel, with the server's errors shown beside the field
+- [x] Unread marks, cleared on viewing
+- [x] A draft per channel, so that looking elsewhere doesn't lose what you typed
+- [x] Vitest: unread marks, people moving and leaving
+- [x] Playwright: viewing without joining, joining, creating, a taken name, drafts
 
 The server's `Error` doesn't say which request failed, so show it generally
 unless we are waiting for a channel to be created.
@@ -120,7 +121,7 @@ person lighting up.
 ## 8. Losing the connection, links, and keyboard
 
 - [ ] On disconnecting: keep the chat readable, show why, and offer Reconnect
-- [ ] Reconnecting reloads history without gaps or repeats
+- [ ] Reconnecting reloads history without gaps or repeats, and keeps drafts
 - [ ] `http` and `https` links open in the browser; nothing else is a link
 - [ ] Everything works from the keyboard, with visible focus and accessible names
 - [ ] Reloading the webview keeps the connection and voice

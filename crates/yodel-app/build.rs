@@ -7,6 +7,8 @@ fn main() {
         "subscribe",
         "send_chat",
         "get_history",
+        "join",
+        "create_channel",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("failed to prepare the Tauri build");

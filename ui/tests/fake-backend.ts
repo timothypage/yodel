@@ -76,6 +76,27 @@ mockIPC(async (command, args) => {
     case "get_history":
       getHistory(args as { channelId: number; before: number | null });
       return;
+    case "join": {
+      const { channelId } = args as { channelId: number };
+      const { userId, users } = fake.snapshot!;
+      const user = users.find((user) => user.id === userId)!;
+      user.channelId = channelId;
+      fake.send({ type: "userMoved", user: { ...user } });
+      return;
+    }
+    case "create_channel": {
+      const { name } = args as { name: string };
+      if (!name) throw "channel name is empty";
+      const { channels } = fake.snapshot!;
+      if (channels.some((channel) => channel.name === name)) {
+        fake.send({ type: "error", reason: `#${name} already exists` });
+        return;
+      }
+      const channel = { id: channels.length + 1, name };
+      channels.push(channel);
+      fake.send({ type: "channelCreated", channel });
+      return;
+    }
     default:
       throw `the fake backend has no command "${command}"`;
   }

@@ -16,6 +16,8 @@ export const server = (page: Page) => page.getByLabel("Server");
 export const nickname = (page: Page) => page.getByLabel("Nickname");
 export const connectButton = (page: Page) => page.getByRole("button", { name: /^Connect/ });
 export const channels = (page: Page) => page.getByRole("navigation", { name: "Channels" });
+export const channel = (page: Page, name: string) =>
+  channels(page).getByRole("button", { name: new RegExp(`^# ${name}`) });
 export const peopleIn = (page: Page, channel: string) =>
   page.getByRole("list", { name: `People in ${channel}` }).getByRole("listitem");
 

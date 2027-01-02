@@ -100,6 +100,23 @@ async fn get_history(
     asked.await.map_err(|e| format!("{e:#}"))
 }
 
+/// Moves us to a channel, which turns the mic off.
+#[tauri::command]
+async fn join(current: State<'_, Current>, channel_id: u64) -> Result<(), String> {
+    let client = current.with(Session::client).await?;
+    let joined = client.join(channel_id).await;
+    joined.map(drop).map_err(|e| format!("{e:#}"))
+}
+
+/// Fails only if the name can't be right. The subscriber hears whether the server
+/// created the channel.
+#[tauri::command]
+async fn create_channel(current: State<'_, Current>, name: String) -> Result<(), String> {
+    let client = current.with(Session::client).await?;
+    let asked = client.create_channel(&name).await;
+    asked.map_err(|e| format!("{e:#}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Current::default())
@@ -109,6 +126,8 @@ fn main() {
             subscribe,
             send_chat,
             get_history,
+            join,
+            create_channel,
         ])
         .on_window_event(|window, event| {
             let WindowEvent::CloseRequested { api, .. } = event else {

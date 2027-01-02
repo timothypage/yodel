@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { Message, Update, User } from "./generated";
-import { apply, chatIn, type Connection, loadingOlder, me, usersIn } from "./store";
+import { apply, chatIn, type Connection, loadingOlder, me, usersIn, view } from "./store";
 
 const LOBBY = 1;
 const CHESS = 2;
@@ -118,4 +118,31 @@ test("a failed page is not the end, and not an empty channel", () => {
   expect(ids(failed)).toEqual([5]);
 
   expect(chatIn(after(page([], false)), LOBBY).older).toBe("none");
+});
+
+test("channels we aren't viewing get unread marks, until viewed", () => {
+  const state = after(live(1), live(2, CHESS), live(3, CHESS));
+  expect(state.unread).toEqual([CHESS]);
+
+  const viewing = view(state, CHESS);
+  expect(viewing.unread).toEqual([]);
+  expect(apply(viewing, live(4, CHESS))!.unread).toEqual([]);
+  expect(apply(viewing, live(5))!.unread).toEqual([LOBBY]);
+});
+
+test("history doesn't count as unread", () => {
+  expect(apply(view(after(), CHESS), page([1, 2], false))!.unread).toEqual([]);
+});
+
+test("viewing and being somewhere are separate", () => {
+  const viewing = view(after(), CHESS);
+  expect(me(viewing)?.channelId).toBe(LOBBY);
+  const moved = apply(after(), { type: "userMoved", user: { ...tim, channelId: CHESS } })!;
+  expect(moved.viewed).toBe(LOBBY);
+});
+
+test("errors are kept, except when the chat itself shows them", () => {
+  const error: Update = { type: "error", reason: "disk full" };
+  expect(after(error).error).toBe("disk full");
+  expect(after(error, page([], true)).error).toBeNull();
 });

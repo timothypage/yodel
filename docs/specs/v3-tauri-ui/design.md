@@ -40,7 +40,7 @@ nothing needs deploying.
 | D4 | How do they talk? | Tauri commands one way, and a single ordered stream of events the other | One stream can't deliver a chat message before the channel it is in |
 | D5 | How do the types stay in step? | `ts-rs` generates TypeScript from the Rust types. The output is committed, and CI checks it | Otherwise the fake backend in the tests could drift from the real one unnoticed |
 | D6 | What does Playwright test? | The real frontend in Playwright's WebKit, with a fake backend | Playwright can't attach to Tauri's window on Linux. The cost is that the real window is checked by hand |
-| D7 | Does clicking a channel move you there? | No, it shows its chat. A Join button moves you | v2 sends all chat to everyone for this. Browsing must not turn your mic off or make you audible elsewhere |
+| D7 | Does clicking a channel move you there? | No, it shows its chat. A "Join voice chat" button moves you | v2 sends all chat to everyone for this. Browsing must not turn your mic off or make you audible elsewhere |
 | D8 | What counts as talking? | Sound above a volume threshold, measured by each listener | Frames are sent the whole time the mic is on, so "frames are arriving" would light up people who are silent |
 | D9 | What if audio can't start? | Connect anyway, and say that voice is unavailable | Better than an app that won't open. The CLI still refuses without `--no-audio` |
 | D10 | How do friends get it? | A `.deb`, built by hand | They shouldn't need Rust and Node. The cost is that updates are manual |
@@ -49,7 +49,7 @@ nothing needs deploying.
 
 ```
 ┌────────────────┬──────────────────────────────────────┐
-│ Channels     + │ # chess                       [Join] │
+│ Channels     + │ # chess            [Join voice chat] │
 │                ├──────────────────────────────────────┤
 │ # lobby  (you) │            Wed 31 Dec                │
 │    ● tim       │ nova  21:14                          │
@@ -67,7 +67,9 @@ nothing needs deploying.
 - **Sidebar:** every channel, with who is in it. Talking people light up.
 - **Chat:** scrolling up loads older messages and keeps your place. New messages
   scroll into view only if you were at the bottom, or wrote them yourself.
-- **Composer:** Enter sends, Shift+Enter adds a line. No slash commands.
+- **Composer:** Enter sends, Shift+Enter adds a line. No slash commands. Each
+  channel keeps its own draft until you exit.
+- **Creating a channel** shows it, but doesn't move you there, like clicking one.
 - **Mic:** a button that turns it on or off. It starts off, and moving channel
   turns it off, as in v2.
 - **Deafen:** silences everyone and turns the mic off. Undeafening doesn't turn
