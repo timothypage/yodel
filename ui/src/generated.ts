@@ -1,6 +1,9 @@
 // Generated from crates/yodel-app/src/update.rs. To update it, run:
 //   UPDATE_TYPES=1 cargo test -p yodel-app types
 
+/** In UTF-8. */
+export const MAX_CHAT_BYTES = 16384;
+
 export type Update = { "type": "snapshot" } & Snapshot | { "type": "userJoined", user: User, } | { "type": "userLeft", user: User, } | { "type": "userMoved", user: User, } | { "type": "channelCreated", channel: Channel, } | { "type": "chat", message: Message, } | { "type": "history", channelId: number, messages: Array<Message>, more: boolean, } | { "type": "error", reason: string, } | { "type": "talking", userId: number, talking: boolean, } | { "type": "voiceFailed", reason: string, } | { "type": "disconnected", reason: string | null, };
 
 export type Snapshot = { 

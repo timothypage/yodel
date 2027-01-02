@@ -19,6 +19,10 @@ export const channels = (page: Page) => page.getByRole("navigation", { name: "Ch
 export const peopleIn = (page: Page, channel: string) =>
   page.getByRole("list", { name: `People in ${channel}` }).getByRole("listitem");
 
+export const messageList = (page: Page) => page.getByRole("region", { name: /^Messages in/ });
+export const messages = (page: Page) => messageList(page).getByRole("article");
+export const composer = (page: Page) => page.getByRole("textbox", { name: /^Message #/ });
+
 export async function connect(page: Page, address = "example.com") {
   await page.goto("/");
   await server(page).fill(address);

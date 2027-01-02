@@ -66,7 +66,7 @@ nothing needs deploying.
   appear there in words.
 - **Sidebar:** every channel, with who is in it. Talking people light up.
 - **Chat:** scrolling up loads older messages and keeps your place. New messages
-  scroll into view only if you were at the bottom.
+  scroll into view only if you were at the bottom, or wrote them yourself.
 - **Composer:** Enter sends, Shift+Enter adds a line. No slash commands.
 - **Mic:** a button that turns it on or off. It starts off, and moving channel
   turns it off, as in v2.
@@ -138,6 +138,9 @@ Commands: `connect`, `disconnect`, `subscribe`, `send_chat`, `join`,
   is no voice, if there isn't), then events. That makes a reload of the webview
   safe. The first events may already be in the snapshot, so the UI must not mind
   seeing one twice. It returns whether we are connected, for the UI to ask on loading.
+- Pages of history don't say which request they answer, so those asked for by an
+  earlier subscriber are dropped. After a reload, the UI would take an older page
+  for the newest, and never notice the gap.
 - Opening and closing audio devices blocks, so it must not run on the async threads.
 - Closing the window says goodbye to the server first, as Ctrl-C does in the CLI.
 - Chat is untrusted. It is only ever inserted as text, a strict content security

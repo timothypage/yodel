@@ -15,6 +15,15 @@ use update::Update;
 #[derive(Default)]
 struct Current(Mutex<Option<Session>>);
 
+impl Current {
+    /// Only for what is quick. Waiting for the network with this locked would
+    /// keep the window from closing.
+    async fn with<T>(&self, f: impl FnOnce(&Session) -> T) -> Result<T, String> {
+        let session = self.0.lock().await;
+        session.as_ref().map(f).ok_or("not connected".into())
+    }
+}
+
 /// Joins a server, leaving the one we were on.
 #[tauri::command]
 async fn connect(
@@ -65,10 +74,42 @@ async fn subscribe(
     Ok(subscribed)
 }
 
+/// Sends chat to any channel, whether or not we are in it.
+#[tauri::command]
+async fn send_chat(
+    current: State<'_, Current>,
+    channel_id: u64,
+    text: String,
+) -> Result<(), String> {
+    let client = current.with(Session::client).await?;
+    let sent = client.send_chat(channel_id, text).await;
+    sent.map_err(|e| format!("{e:#}"))
+}
+
+/// Asks for the newest messages older than `before`, or the newest of all. The
+/// subscriber gets the answer.
+#[tauri::command]
+async fn get_history(
+    current: State<'_, Current>,
+    channel_id: u64,
+    before: Option<u64>,
+) -> Result<(), String> {
+    let asked = current
+        .with(|session| session.get_history(channel_id, before))
+        .await?;
+    asked.await.map_err(|e| format!("{e:#}"))
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Current::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, subscribe])
+        .invoke_handler(tauri::generate_handler![
+            connect,
+            disconnect,
+            subscribe,
+            send_chat,
+            get_history,
+        ])
         .on_window_event(|window, event| {
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;

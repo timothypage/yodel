@@ -62,7 +62,7 @@ that is refused.
 - [x] Closing the window says goodbye first
 - [x] Content security policy, and permissions for our own commands only
 - [x] The sidebar lists channels and who is in them
-- [ ] CI installs the WebKitGTK headers; README lists them
+- [x] CI installs the WebKitGTK headers; README lists them
 
 `ts-rs` turns `u64` into `bigint`, but JSON delivers a `number`, so override it
 with `with_large_int`.
@@ -76,13 +76,13 @@ leaving, and the CLI shows at once when the window is closed.
 
 ## 5. Chat and history
 
-- [ ] The store: a plain function from state and event to state, with messages kept per channel by ID
-- [ ] Message list with authors, times, and day lines; the composer, with the length limit explained
-- [ ] Load history when a channel is first viewed, and older pages on scrolling up, keeping the place
-- [ ] Follow new messages only when already at the bottom
-- [ ] A failed page offers Retry
-- [ ] Vitest: overlap between live and stored messages, repeated pages, day lines
-- [ ] Playwright: sending, Shift+Enter, scrolling back without jumping, Retry, and markup shown as text
+- [x] The store: a plain function from state and event to state, with messages kept per channel by ID
+- [x] Message list with authors, times, and day lines; the composer, with the length limit explained
+- [x] Load history when a channel is first viewed, and older pages on scrolling up, keeping the place
+- [x] Follow new messages only when already at the bottom, or when they are ours
+- [x] A failed page offers Retry
+- [x] Vitest: overlap between live and stored messages, repeated pages, day lines
+- [x] Playwright: sending, Shift+Enter, scrolling back without jumping, Retry, and markup shown as text
 
 Enter also confirms text in an input method, and mustn't send then. WebKit may
 not keep the scroll position by itself when older messages are added above.

@@ -23,6 +23,19 @@ export function subscribe(onUpdate: (update: Update) => void): Promise<boolean> 
   return invoke("subscribe", { onUpdate: new Channel<Update>(onUpdate) });
 }
 
+/** Sends chat to a channel, whether or not we are in it. */
+export function sendChat(channelId: number, text: string): Promise<void> {
+  return invoke("send_chat", { channelId, text });
+}
+
+/**
+ * Asks for the newest messages older than `before`, or the newest of all. The
+ * subscriber gets them as a `history` update.
+ */
+export function getHistory(channelId: number, before: number | null): Promise<void> {
+  return invoke("get_history", { channelId, before });
+}
+
 /** What to show when a call fails. Rust sends its errors as plain strings. */
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

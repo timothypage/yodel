@@ -1,16 +1,22 @@
 //! One connection to a server, and who is told about it. Knows nothing of Tauri,
 //! so that it can be tested without a window.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use anyhow::{Context, Result};
 use tokio::{
     sync::Mutex,
     task::{JoinHandle, spawn_blocking},
 };
-use yodel_client::{Client, Connected, Events, MicState, ServerAddr};
+use yodel_client::{Client, Connected, Event, Events, MicState, ServerAddr};
 
 use crate::update::{Snapshot, Update};
+
+/// How many messages to ask for at a time.
+const PAGE_MESSAGES: u16 = 50;
 
 pub struct Session {
     client: Arc<Client>,
@@ -19,6 +25,8 @@ pub struct Session {
     /// Passes events on to the latest subscriber. Ends by itself only after the
     /// last event.
     forwarding: Option<JoinHandle<()>>,
+    /// Pages of history that we asked for and haven't passed on yet.
+    pages_due: Arc<AtomicUsize>,
     /// Why voice couldn't be started.
     voice_problem: Option<String>,
 }
@@ -34,6 +42,7 @@ impl Session {
             client: Arc::new(client),
             events: Arc::new(Mutex::new(events)),
             forwarding: None,
+            pages_due: Arc::default(),
             voice_problem: None,
         })
     }
@@ -56,6 +65,9 @@ impl Session {
     ///
     /// Events wait for the first subscriber. Some may already be in the snapshot,
     /// so whoever takes them in must not mind seeing them twice.
+    ///
+    /// Pages of history that an earlier subscriber asked for are dropped. The new
+    /// one would take an older page for the newest, and miss what is in between.
     pub async fn subscribe(&mut self, send: impl Fn(Update) + Send + 'static) -> bool {
         if let Some(forwarding) = self.forwarding.take() {
             // Only ever stops between two events, so none is lost.
@@ -66,13 +78,45 @@ impl Session {
         }
         send(Update::Snapshot(self.snapshot()));
         let events = self.events.clone();
+        let pages_due = self.pages_due.clone();
+        let mut stale_pages = pages_due.load(Ordering::Relaxed);
         self.forwarding = Some(tokio::spawn(async move {
             let mut events = events.lock().await;
             while let Some(event) = events.next().await {
+                if let Event::History { .. } = event {
+                    pages_due.fetch_sub(1, Ordering::Relaxed);
+                    if stale_pages > 0 {
+                        stale_pages -= 1;
+                        continue;
+                    }
+                }
                 send(event.into());
             }
         }));
         true
+    }
+
+    pub fn client(&self) -> Arc<Client> {
+        self.client.clone()
+    }
+
+    /// See [`Client::get_history`]. The request counts as made at once, and the
+    /// future doesn't borrow the session, so that nobody has to wait for it.
+    pub fn get_history(
+        &self,
+        channel_id: u64,
+        before: Option<u64>,
+    ) -> impl Future<Output = Result<()>> + use<> {
+        let client = self.client.clone();
+        let pages_due = self.pages_due.clone();
+        pages_due.fetch_add(1, Ordering::Relaxed);
+        async move {
+            let asked = client.get_history(channel_id, before, PAGE_MESSAGES).await;
+            if asked.is_err() {
+                pages_due.fetch_sub(1, Ordering::Relaxed);
+            }
+            asked
+        }
     }
 
     /// Says goodbye to the server. The subscriber still gets the last events.
@@ -108,6 +152,7 @@ mod tests {
         sync::{mpsc, oneshot},
         time::timeout,
     };
+    use yodel_proto::LOBBY_ID;
     use yodel_server::Server;
 
     use super::*;
@@ -197,6 +242,30 @@ mod tests {
         let _max = join(&addr, "max").await;
         assert!(matches!(next(&mut after).await, Update::UserJoined { .. }));
         assert!(before.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_new_subscriber_gets_only_the_history_it_asked_for() {
+        let (addr, _stop) = start_server();
+        let mut tim = join(&addr, "tim").await;
+        let mut before = subscribe(&mut tim).await;
+        expect_snapshot(&mut before, &["tim"]).await;
+        let sent = tim.client().send_chat(LOBBY_ID, "hi".into()).await;
+        sent.unwrap();
+        let Update::Chat { message } = next(&mut before).await else {
+            panic!("expected chat");
+        };
+
+        // Nothing is older than the first message, so this page is empty.
+        let asked = tim.get_history(LOBBY_ID, Some(message.id)).await;
+        asked.unwrap();
+        let mut after = subscribe(&mut tim).await;
+        expect_snapshot(&mut after, &["tim"]).await;
+        tim.get_history(LOBBY_ID, None).await.unwrap();
+        assert!(matches!(
+            next(&mut after).await,
+            Update::History { messages, more: false, .. } if messages.len() == 1
+        ));
     }
 
     #[tokio::test]

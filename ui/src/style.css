@@ -37,7 +37,8 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
 }
 
@@ -189,4 +190,133 @@ input {
   border-radius: 6px;
   background: var(--surface);
   overflow-wrap: anywhere;
+}
+
+.main-screen main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.chat h2 {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 1rem;
+}
+
+.messages {
+  /* What `offsetTop` of the messages is measured from. */
+  position: relative;
+  overflow-y: auto;
+  /* MessageList.tsx does this itself. */
+  overflow-anchor: none;
+  padding: 0.5rem 1rem;
+}
+
+.messages:focus-visible {
+  outline-offset: -2px;
+}
+
+.messages ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* As tall with a button as without. */
+.older {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-height: 2.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.older button {
+  flex: none;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.day {
+  padding: 0.5rem 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.messages article {
+  padding: 0.25rem 0;
+}
+
+.messages header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.messages header .name {
+  font-weight: 600;
+}
+
+.time {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.messages article p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+
+.composer .field {
+  display: grid;
+}
+
+.composer .copy,
+.composer textarea {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  max-height: 12rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.composer .copy {
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.composer textarea {
+  background: var(--surface);
+  color: var(--text);
+  resize: none;
 }

@@ -204,6 +204,10 @@ mod tests {
             "// Generated from crates/yodel-app/src/update.rs. To update it, run:\n\
              //   UPDATE_TYPES=1 cargo test -p yodel-app types\n",
         );
+        expected += &format!(
+            "\n/** In UTF-8. */\nexport const MAX_CHAT_BYTES = {};\n",
+            yodel_proto::MAX_CHAT_BYTES
+        );
         for declaration in types {
             expected += &format!("\nexport {declaration}\n");
         }

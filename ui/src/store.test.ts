@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
-import type { Update, User } from "./generated";
-import { apply, type Connection, me, usersIn } from "./store";
+import type { Message, Update, User } from "./generated";
+import { apply, chatIn, type Connection, loadingOlder, me, usersIn } from "./store";
 
 const LOBBY = 1;
 const CHESS = 2;
@@ -62,4 +62,60 @@ test("nothing is left after disconnecting, whatever still arrives", () => {
   const ended = apply(after(), { type: "disconnected", reason: "gone" });
   expect(ended).toBeUndefined();
   expect(apply(ended, { type: "userJoined", user: nova })).toBeUndefined();
+});
+
+function message(id: number, channelId = LOBBY): Message {
+  return { id, channelId, author: "nova", text: `message ${id}`, tsUnixMs: id };
+}
+
+const live = (id: number, channelId?: number): Update => ({
+  type: "chat",
+  message: message(id, channelId),
+});
+
+const page = (ids: number[], more: boolean): Update => ({
+  type: "history",
+  channelId: LOBBY,
+  messages: ids.map((id) => message(id)),
+  more,
+});
+
+const ids = (state: Connection, channelId = LOBBY) =>
+  chatIn(state, channelId).messages.map((m) => m.id);
+
+test("live messages that are also in a page appear once, in order", () => {
+  const state = after(live(5), live(7), page([3, 4, 5], true), live(8));
+  expect(ids(state)).toEqual([3, 4, 5, 7, 8]);
+  expect(chatIn(state, LOBBY).older).toBe("some");
+});
+
+test("a repeated page changes nothing", () => {
+  const once = after(page([3, 4], true), page([1, 2], false));
+  const twice = apply(once, page([1, 2], false));
+  expect(ids(once)).toEqual([1, 2, 3, 4]);
+  expect(twice).toEqual(once);
+});
+
+test("messages we have stay the same objects, so they aren't drawn again", () => {
+  const before = after(live(5));
+  const state = apply(before, page([4, 5], false))!;
+  expect(chatIn(state, LOBBY).messages[1]).toBe(chatIn(before, LOBBY).messages[0]);
+});
+
+test("channels have their own messages", () => {
+  const state = after(live(1), live(2, CHESS), live(3));
+  expect(ids(state)).toEqual([1, 3]);
+  expect(ids(state, CHESS)).toEqual([2]);
+  expect(chatIn(state, CHESS).older).toBe("unknown");
+});
+
+test("a failed page is not the end, and not an empty channel", () => {
+  const loading = loadingOlder(after(live(5)), LOBBY);
+  expect(chatIn(loading, LOBBY).older).toBe("loading");
+
+  const failed = apply(loading, page([], true))!;
+  expect(chatIn(failed, LOBBY).older).toBe("failed");
+  expect(ids(failed)).toEqual([5]);
+
+  expect(chatIn(after(page([], false)), LOBBY).older).toBe("none");
 });
