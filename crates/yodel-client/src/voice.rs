@@ -196,6 +196,15 @@ impl Voice {
     }
 }
 
+impl Drop for Voice {
+    /// Closing the devices blocks, and the last owner can be an async task.
+    fn drop(&mut self) {
+        if let Some(engine) = self.engine.take() {
+            std::thread::spawn(move || drop(engine));
+        }
+    }
+}
+
 /// Runs on the audio thread. Neither step waits, and a frame that can't be sent
 /// is simply lost.
 fn send(connection: &Connection, frame: &EncodedFrame) {

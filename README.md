@@ -22,11 +22,22 @@ sudo apt install cmake libasound2-dev pkg-config
 ```
 
 ```
-cargo build --release
+cargo build --release -p yodel-server -p yodel-cli
 ```
 
-This produces `target/release/yodel-server` and `target/release/yodel-cli`. For
-just the server, which needs none of those packages, add `-p yodel-server`.
+This produces `target/release/yodel-server` and `target/release/yodel-cli`. The
+server alone needs none of those packages.
+
+The desktop app is still being built. It also needs Node (the version is pinned
+in `mise.toml`) and the WebKitGTK headers. Building or testing the whole workspace
+needs the headers too, but not Node.
+
+```
+sudo apt install libwebkit2gtk-4.1-dev
+cd ui
+npm ci
+npm run app
+```
 
 ## Run a server
 
@@ -105,3 +116,6 @@ network, run `cargo run -p yodel-audio --example loopback`.
 - `crates/yodel-server`: the server
 - `crates/yodel-client`: everything a client does apart from showing it
 - `crates/yodel-cli`: the terminal client
+- `crates/yodel-app`: the desktop app, which connects `yodel-client` to the UI
+- `ui`: the app's UI. `npm run check`, `npm test`, and `npm run test:e2e` test it
+  without the rest. The last needs `npx playwright install --with-deps webkit` once

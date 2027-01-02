@@ -134,8 +134,10 @@ Commands: `connect`, `disconnect`, `subscribe`, `send_chat`, `join`,
 
 - They stay thin: check the input, then call `yodel-client`. Anything worth
   testing belongs there.
-- `subscribe` first sends a snapshot (channels, users, mic, deafened), then
-  events. That makes a reload of the webview safe.
+- `subscribe` first sends a snapshot (channels, users, mic, deafened, and why there
+  is no voice, if there isn't), then events. That makes a reload of the webview
+  safe. The first events may already be in the snapshot, so the UI must not mind
+  seeing one twice. It returns whether we are connected, for the UI to ask on loading.
 - Opening and closing audio devices blocks, so it must not run on the async threads.
 - Closing the window says goodbye to the server first, as Ctrl-C does in the CLI.
 - Chat is untrusted. It is only ever inserted as text, a strict content security
@@ -162,6 +164,7 @@ Commands: `connect`, `disconnect`, `subscribe`, `send_chat`, `join`,
 | `ts-rs` | app | TypeScript types (D5) |
 | `solid-js` 1.9, `vite`, `vite-plugin-solid`, `typescript` | ui | D1, D2 |
 | `@tauri-apps/api` 2 | ui | Calls the Rust side, and `mockIPC` for the tests |
+| `@tauri-apps/cli` 2 | ui | `tauri dev`, and later the `.deb` |
 | `vitest`, `@playwright/test` | ui | Tests |
 
 Building the app needs Node (pinned in `mise.toml`) and the WebKitGTK headers.

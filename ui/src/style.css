@@ -46,8 +46,7 @@ input {
   outline-offset: 2px;
 }
 
-.connect,
-.connected {
+.connect {
   display: grid;
   align-content: center;
   width: min(22rem, 100%);
@@ -56,8 +55,7 @@ input {
   padding: 1rem;
 }
 
-.connect h1,
-.connected h1 {
+.connect h1 {
   margin: 0 0 1rem;
   font-size: 1.75rem;
 }
@@ -102,5 +100,93 @@ input {
 .error {
   margin: 0;
   color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.main-screen {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  height: 100vh;
+}
+
+.sidebar {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sidebar nav {
+  overflow-y: auto;
+  padding: 1rem;
+}
+
+.sidebar h2 {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.sidebar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.channels > li {
+  margin-bottom: 0.5rem;
+}
+
+.channel {
+  display: flex;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.here {
+  flex: none;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.sidebar .people {
+  padding-left: 1.25rem;
+}
+
+/* Names come from other people, and can be any length. */
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.self {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.self button {
+  flex: none;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.notice {
+  margin: 1rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
   overflow-wrap: anywhere;
 }

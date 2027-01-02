@@ -1,16 +1,19 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+
+import {
+  calls,
+  channels as connected,
+  connectButton as button,
+  nickname,
+  server,
+  test,
+} from "./page";
+
+const TOO_LONG = "x".repeat(33);
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript({ path: "dist-fake/fake-backend.js" });
   await page.goto("/");
 });
-
-const server = (page: Page) => page.getByLabel("Server");
-const nickname = (page: Page) => page.getByLabel("Nickname");
-const button = (page: Page) => page.getByRole("button");
-const connected = (page: Page) => page.getByRole("heading", { name: "Connected" });
-const TOO_LONG = "x".repeat(33);
-const calls = (page: Page) => page.evaluate(() => window.fake.calls);
 
 test("connects with what was typed, from the keyboard alone", async ({ page }) => {
   await expect(server(page)).toBeFocused();

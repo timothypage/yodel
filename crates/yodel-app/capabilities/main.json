@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "All that the webview may do: call our own commands",
+  "windows": ["main"],
+  "permissions": ["allow-connect", "allow-disconnect", "allow-subscribe"]
+}

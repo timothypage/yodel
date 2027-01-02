@@ -7,6 +7,7 @@
     "build": "vite build",
     "build:fake": "vite build --config vite.fake.config.ts",
     "check": "tsc",
+    "app": "cd .. && tauri dev",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@tauri-apps/cli": "^2.13.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-plugin-solid": "^2.11.17",

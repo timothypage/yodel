@@ -30,6 +30,10 @@ jobs:
           rustup default "$version"
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
+      - name: Build the server and CLI, which must not need WebKitGTK
+        run: cargo build --locked -p yodel-server -p yodel-cli
+      - name: Install the WebKitGTK headers, for the app
+        run: sudo apt-get install -y libwebkit2gtk-4.1-dev
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
 

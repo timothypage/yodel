@@ -1,14 +1,21 @@
 import { createSignal, onMount, Show } from "solid-js";
 
 import { connect, errorText } from "./backend";
-import { findProblem, type Login, rememberedLogin, rememberLogin } from "./login";
+import { findProblem, rememberedLogin, rememberLogin } from "./login";
 
-export function ConnectScreen(props: { onConnected: (login: Login) => void }) {
+interface Props {
+  /** Why we are back here, if the connection was lost. */
+  reason: string | undefined;
+  /** Shows what we connected to. Rejects if that fails. */
+  onConnected: () => Promise<void>;
+}
+
+export function ConnectScreen(props: Props) {
   const remembered = rememberedLogin();
   const [server, setServer] = createSignal(remembered.server);
   const [nickname, setNickname] = createSignal(remembered.nickname);
   const [connecting, setConnecting] = createSignal(false);
-  const [error, setError] = createSignal<string>();
+  const [error, setError] = createSignal(props.reason);
 
   let serverInput!: HTMLInputElement;
   let nicknameInput!: HTMLInputElement;
@@ -36,14 +43,13 @@ export function ConnectScreen(props: { onConnected: (login: Login) => void }) {
     setConnecting(true);
     try {
       await connect(login.server, login.nickname);
+      // Only now, so that a typo doesn't replace an address that works.
+      rememberLogin(login);
+      await props.onConnected();
     } catch (e) {
       setError(errorText(e));
       setConnecting(false);
-      return;
     }
-    // Only now, so that a typo doesn't replace an address that works.
-    rememberLogin(login);
-    props.onConnected(login);
   }
 
   return (
