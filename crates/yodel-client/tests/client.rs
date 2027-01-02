@@ -221,7 +221,8 @@ async fn a_server_shutdown_gives_its_reason() {
     assert_eq!(reason.as_deref(), Some("server is shutting down"));
 }
 
-/// Takes as long as the server's idle timeout (15s).
+/// Takes as long as the server's idle timeout (15s), or 5s more if a keep-alive
+/// is sent after the server's last packet, since that restarts the timeout.
 #[test]
 fn a_server_that_vanishes_is_noticed() {
     let server_runtime = tokio::runtime::Runtime::new().unwrap();
@@ -230,7 +231,7 @@ fn a_server_that_vanishes_is_noticed() {
     client_runtime.block_on(async {
         let (_tim, mut events) = join(&addr, "tim").await;
         server_runtime.shutdown_background();
-        let last = timeout(Duration::from_secs(20), events.next()).await;
+        let last = timeout(Duration::from_secs(30), events.next()).await;
         let reason = Some("lost contact with the server".into());
         assert_eq!(last.unwrap(), Some(Event::Disconnected { reason }));
     });
