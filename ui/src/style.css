@@ -1,0 +1,106 @@
+:root {
+  color-scheme: light dark;
+  --background: #f6f6f4;
+  --surface: #ffffff;
+  --text: #1d1f21;
+  --muted: #5c6166;
+  --border: #8a8f94;
+  --accent: #1f5fbf;
+  --on-accent: #ffffff;
+  --error: #b3261e;
+
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1b1d1f;
+    --surface: #26292c;
+    --text: #e8e9ea;
+    --muted: #a5abb0;
+    --border: #757b81;
+    --accent: #8ab4f8;
+    --on-accent: #12233d;
+    --error: #ff9c93;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+}
+
+button,
+input {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.connect,
+.connected {
+  display: grid;
+  align-content: center;
+  width: min(22rem, 100%);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.connect h1,
+.connected h1 {
+  margin: 0 0 1rem;
+  font-size: 1.75rem;
+}
+
+.connect form {
+  display: grid;
+  gap: 1rem;
+}
+
+.connect label {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.connect input {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.connect button {
+  padding: 0.6rem 1rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.connect button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error {
+  margin: 0;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}

@@ -40,12 +40,12 @@ example.
 
 ## 3. Frontend skeleton
 
-- [ ] Pin Node in `mise.toml`; `ui/` with Vite, Solid 1.9, TypeScript, Vitest, and Playwright, with a lockfile
-- [ ] One module makes every call to the backend, and the fake replaces it through Tauri's `mockIPC`
-- [ ] The connect screen: remembers server and nickname, shows errors, can't be submitted twice
-- [ ] Playwright runs in WebKit only, against the built frontend
+- [x] Pin Node in `mise.toml`; `ui/` with Vite, Solid 1.9, TypeScript, Vitest, and Playwright, with a lockfile
+- [x] One module makes every call to the backend, and the fake replaces it through Tauri's `mockIPC`
+- [x] The connect screen: remembers server and nickname, shows errors, can't be submitted twice
+- [x] Playwright runs in WebKit only, against the built frontend
 - [ ] A CI job: type check, Vitest, Playwright
-- [ ] Ignore `node_modules`, `dist`, and test output in git
+- [x] Ignore `node_modules`, `dist`, and test output in git
 
 `npm install solid-js` gives 2.0, which `vite-plugin-solid` rejects, so ask for
 1.9. The fake must not end up in the real build.

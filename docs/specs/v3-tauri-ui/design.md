@@ -161,6 +161,7 @@ Commands: `connect`, `disconnect`, `subscribe`, `send_chat`, `join`,
 | `tauri-plugin-opener` 2 | app | Opens links in the real browser |
 | `ts-rs` | app | TypeScript types (D5) |
 | `solid-js` 1.9, `vite`, `vite-plugin-solid`, `typescript` | ui | D1, D2 |
+| `@tauri-apps/api` 2 | ui | Calls the Rust side, and `mockIPC` for the tests |
 | `vitest`, `@playwright/test` | ui | Tests |
 
 Building the app needs Node (pinned in `mise.toml`) and the WebKitGTK headers.
