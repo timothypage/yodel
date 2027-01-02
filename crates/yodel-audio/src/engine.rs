@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 use rtrb::{Consumer, Producer};
 
 use crate::{
-    Counters, EncodedFrame, FRAME_SAMPLES, SpeakerStats, devices::Devices, mixer::Mixer,
+    Counters, EncodedFrame, FRAME_SAMPLES, Source, SpeakerStats, devices::Devices, mixer::Mixer,
     sender::Sender,
 };
 
@@ -35,6 +35,7 @@ pub struct AudioEngine {
 
 enum Command {
     SetTransmitting(bool),
+    SetDeafened(bool),
     Receive(u64, EncodedFrame),
     RemoveSpeaker(u64),
     Stats(mpsc::Sender<Vec<SpeakerStats>>),
@@ -44,20 +45,39 @@ enum Command {
 impl AudioEngine {
     /// Opens the default devices and starts the audio thread, with the mic off.
     ///
-    /// `on_frame` is called on that thread with each frame to send, and must
-    /// not block. `on_error` is called at most once, if a device fails later on.
+    /// These are called on that thread, and must not block:
+    ///
+    /// - `on_frame` with each frame to send
+    /// - `on_talking` when someone starts (true) or stops talking. Everyone who
+    ///   started also stops, including when they are removed or a device fails.
+    /// - `on_error` at most once, if a device fails later on
     pub fn start(
         on_frame: impl FnMut(EncodedFrame) + Send + 'static,
+        mut on_talking: impl FnMut(Source, bool) + Send + 'static,
         on_error: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        let sender = Sender::new()?;
+        let mut sender = Sender::new()?;
         let devices = Devices::open()?;
         let counters = devices.counters.clone();
         let (commands, commands_rx) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
-                if let Err(e) = run(devices, sender, &commands_rx, on_frame) {
+                let mut mixer = Mixer::default();
+                let result = run(
+                    devices,
+                    &mut sender,
+                    &mut mixer,
+                    &commands_rx,
+                    on_frame,
+                    &mut on_talking,
+                );
+                if sender.stop_talking().is_some() {
+                    on_talking(Source::Microphone, false);
+                }
+                mixer.remove_all();
+                report_speakers(&mut mixer, &mut on_talking);
+                if let Err(e) = result {
                     on_error(e);
                 }
             })
@@ -72,6 +92,11 @@ impl AudioEngine {
     /// Turns the mic on or off. Turning it off sends one last frame, marked `end`.
     pub fn set_transmitting(&self, on: bool) {
         self.send(Command::SetTransmitting(on));
+    }
+
+    /// Silences everyone, or stops doing so. They still count as talking.
+    pub fn set_deafened(&self, deafened: bool) {
+        self.send(Command::SetDeafened(deafened));
     }
 
     /// Plays a frame that arrived from another user.
@@ -114,11 +139,12 @@ impl Drop for AudioEngine {
 /// The audio thread. Returns an error if audio can't continue.
 fn run(
     mut devices: Devices,
-    mut sender: Sender,
+    sender: &mut Sender,
+    mixer: &mut Mixer,
     commands: &mpsc::Receiver<Command>,
     mut on_frame: impl FnMut(EncodedFrame),
+    on_talking: &mut impl FnMut(Source, bool),
 ) -> Result<()> {
-    let mut mixer = Mixer::default();
     let mut microphone = Watchdog::new(Instant::now());
     let mut speakers = Watchdog::new(Instant::now());
     loop {
@@ -131,6 +157,7 @@ fn run(
                         discard(&mut devices.capture);
                     }
                 }
+                Command::SetDeafened(deafened) => mixer.set_deafened(deafened),
                 Command::Receive(from, frame) => mixer.receive(from, frame)?,
                 Command::RemoveSpeaker(from) => mixer.remove(from),
                 Command::Stats(reply) => {
@@ -156,8 +183,9 @@ fn run(
             speakers.is_alive(counters.playbacks.load(Relaxed), now),
             "the speakers stopped responding"
         );
-        drain_capture(&mut devices.capture, &mut sender, &mut on_frame)?;
-        fill_playback(&mut devices.playback, &mut mixer);
+        drain_capture(&mut devices.capture, sender, &mut on_frame, on_talking)?;
+        fill_playback(&mut devices.playback, mixer);
+        report_speakers(mixer, on_talking);
     }
 }
 
@@ -190,11 +218,16 @@ fn drain_capture(
     capture: &mut Consumer<f32>,
     sender: &mut Sender,
     on_frame: &mut impl FnMut(EncodedFrame),
+    on_talking: &mut impl FnMut(Source, bool),
 ) -> Result<()> {
     let mut samples = [0.0; FRAME_SAMPLES];
     while capture.pop_entire_slice(&mut samples).is_ok() {
-        if let Some(frame) = sender.process(&samples)? {
+        let (frame, talking) = sender.process(&samples)?;
+        if let Some(frame) = frame {
             on_frame(frame);
+        }
+        if let Some(talking) = talking {
+            on_talking(Source::Microphone, talking);
         }
     }
     Ok(())
@@ -207,6 +240,12 @@ fn fill_playback(playback: &mut Producer<f32>, mixer: &mut Mixer) {
         playback
             .push_entire_slice(&mixer.mix())
             .expect("the ring is larger than PLAYBACK_SAMPLES");
+    }
+}
+
+fn report_speakers(mixer: &mut Mixer, on_talking: &mut impl FnMut(Source, bool)) {
+    for (from, talking) in mixer.take_changes() {
+        on_talking(Source::Speaker(from), talking);
     }
 }
 
@@ -242,12 +281,21 @@ mod tests {
         let mut sender = Sender::new().unwrap();
         sender.set_transmitting(true).unwrap();
         let mut seqs = Vec::new();
+        let mut talking = Vec::new();
 
         // 7 × 700 samples is 5 frames and 100 samples.
         for _ in 0..7 {
             mic.push_entire_slice(&[0.1; 700]).unwrap();
-            drain_capture(&mut capture, &mut sender, &mut |f| seqs.push(f.seq)).unwrap();
+            drain_capture(
+                &mut capture,
+                &mut sender,
+                &mut |f| seqs.push(f.seq),
+                &mut |source, on| talking.push((source, on)),
+            )
+            .unwrap();
         }
+        // A constant 0.1 is an offset, not a sound.
+        assert_eq!(talking, []);
         assert_eq!(seqs, [0, 1, 2, 3, 4]);
         assert_eq!(capture.slots(), 100);
 
@@ -260,7 +308,13 @@ mod tests {
         let (mut mic, mut capture) = RingBuffer::new(10 * FRAME_SAMPLES);
         let mut sender = Sender::new().unwrap();
         mic.push_entire_slice(&[0.1; 3 * FRAME_SAMPLES]).unwrap();
-        drain_capture(&mut capture, &mut sender, &mut |_| panic!("sent a frame")).unwrap();
+        drain_capture(
+            &mut capture,
+            &mut sender,
+            &mut |_| panic!("sent a frame"),
+            &mut |_, _| panic!("talked"),
+        )
+        .unwrap();
         assert_eq!(capture.slots(), 0);
     }
 

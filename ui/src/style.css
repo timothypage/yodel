@@ -1,0 +1,425 @@
+:root {
+  color-scheme: light dark;
+  --background: #f6f6f4;
+  --surface: #ffffff;
+  --text: #1d1f21;
+  --muted: #5c6166;
+  --border: #8a8f94;
+  --accent: #1f5fbf;
+  --on-accent: #ffffff;
+  --error: #b3261e;
+
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1b1d1f;
+    --surface: #26292c;
+    --text: #e8e9ea;
+    --muted: #a5abb0;
+    --border: #757b81;
+    --accent: #8ab4f8;
+    --on-accent: #12233d;
+    --error: #ff9c93;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.connect {
+  display: grid;
+  align-content: center;
+  width: min(22rem, 100%);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+.connect h1 {
+  margin: 0 0 1rem;
+  font-size: 1.75rem;
+}
+
+.connect form {
+  display: grid;
+  gap: 1rem;
+}
+
+.connect label {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.connect input {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.connect button {
+  padding: 0.6rem 1rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.connect button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error {
+  margin: 0;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.main-screen {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  height: 100vh;
+}
+
+.sidebar {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sidebar nav {
+  overflow-y: auto;
+  padding: 1rem;
+}
+
+.channels-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.create-channel {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.create-channel label {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.create-channel input {
+  width: 100%;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+}
+
+.sidebar h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.sidebar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.channels > li {
+  margin-bottom: 0.5rem;
+}
+
+.channel {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  /* The names line up with the heading. */
+  width: calc(100% + 1rem);
+  margin: 0 -0.5rem;
+  padding: 0.15rem 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.channel:hover {
+  background: var(--background);
+}
+
+.channel[aria-current] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.channel[aria-current] .here {
+  color: inherit;
+}
+
+.unread {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.here {
+  flex: none;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.sidebar .people {
+  padding-left: 1.25rem;
+}
+
+/* Names come from other people, and can be any length. */
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.self {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.small {
+  flex: none;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 1rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.main-screen main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  /* As tall with a button as without. */
+  min-height: 3.25rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-header h2 {
+  margin: 0 auto 0 0;
+  font-size: 1rem;
+}
+
+.elsewhere {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* The sidebar says it too, and the channel's name needs the room. */
+@media (max-width: 40rem) {
+  .elsewhere {
+    display: none;
+  }
+}
+
+.join {
+  flex: none;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.9rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.messages {
+  /* What `offsetTop` of the messages is measured from. */
+  position: relative;
+  overflow-y: auto;
+  /* MessageList.tsx does this itself. */
+  overflow-anchor: none;
+  padding: 0.5rem 1rem;
+}
+
+.messages:focus-visible {
+  outline-offset: -2px;
+}
+
+.messages ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* As tall with a button as without. */
+.older {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-height: 2.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.older button {
+  flex: none;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.day {
+  padding: 0.5rem 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.messages article {
+  padding: 0.25rem 0;
+}
+
+.messages header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.messages header .name {
+  font-weight: 600;
+}
+
+.time {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.messages article p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+
+.composer .field {
+  display: grid;
+}
+
+.composer .copy,
+.composer textarea {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  max-height: 12rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.composer .copy {
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.composer textarea {
+  background: var(--surface);
+  color: var(--text);
+  resize: none;
+}
+
+/* A long channel name would otherwise wrap, and be cut off. */
+.composer textarea::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

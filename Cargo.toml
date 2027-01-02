@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 yodel-audio = { path = "crates/yodel-audio" }
+yodel-client = { path = "crates/yodel-client" }
 yodel-proto = { path = "crates/yodel-proto" }
 yodel-server = { path = "crates/yodel-server" }
 
@@ -27,7 +28,11 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 # we enable: rustls deprecates `ring` for lacking post-quantum key exchange.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = "2"
+tauri-build = "2"
 tempfile = "3"
 tokio = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ts-rs = "12"

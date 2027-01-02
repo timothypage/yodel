@@ -1,9 +1,8 @@
-//! Turns server messages into lines of terminal output.
+//! Turns events into lines of terminal output.
 
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
-use yodel_proto::{Message, ServerMsg};
-
-use crate::roster::Roster;
+use yodel_client::{Event, Roster, sanitize};
+use yodel_proto::Message;
 
 pub struct Screen {
     time_zone: TimeZone,
@@ -19,34 +18,26 @@ impl Screen {
         }
     }
 
-    /// Returns the line to print, if the message calls for one. `roster` must
-    /// not have taken in the message yet, or we couldn't name who just left.
-    pub fn render(&self, msg: &ServerMsg, roster: &Roster) -> Option<String> {
-        match msg {
-            ServerMsg::UserJoined { user } => {
-                Some(format!("* {} joined", sanitize(&user.nickname)))
-            }
-            ServerMsg::UserLeft { user_id } => {
-                Some(format!("* {} left", roster.nickname(*user_id)))
-            }
-            // We were told about our own move when we asked for it.
-            ServerMsg::UserMoved { user_id, .. } if *user_id == roster.user_id() => None,
-            ServerMsg::UserMoved {
-                user_id,
-                channel_id,
-            } => Some(format!(
+    /// Returns the line to print, if the event calls for one.
+    pub fn render(&self, event: &Event, roster: &Roster) -> Option<String> {
+        match event {
+            Event::UserJoined { user } => Some(format!("* {} joined", user.nickname)),
+            Event::UserLeft { user } => Some(format!("* {} left", user.nickname)),
+            // `join` says so itself.
+            Event::UserMoved { user } if user.id == roster.user_id() => None,
+            Event::UserMoved { user } => Some(format!(
                 "* {} moved to {}",
-                roster.nickname(*user_id),
-                roster.channel_name(*channel_id)
+                user.nickname,
+                roster.channel_name(user.channel_id)
             )),
-            ServerMsg::ChannelCreated { channel } => {
-                Some(format!("* new channel #{}", sanitize(&channel.name)))
-            }
-            ServerMsg::Error { reason } => Some(format!("* {}", sanitize(reason))),
+            Event::ChannelCreated { channel } => Some(format!("* new channel #{}", channel.name)),
+            Event::Error { reason } => Some(format!("* {reason}")),
+            // Would be far too much.
+            Event::Talking { .. } => None,
             // `History` picks what to show of these, and `chat` renders it.
-            ServerMsg::Chat { .. } | ServerMsg::History { .. } => None,
-            // Only meaningful as the reply to Hello.
-            ServerMsg::Welcome { .. } | ServerMsg::Rejected { .. } => None,
+            Event::Chat { .. } | Event::History { .. } => None,
+            // These go to stderr.
+            Event::VoiceFailed { .. } | Event::Disconnected { .. } => None,
         }
     }
 
@@ -85,7 +76,8 @@ impl Screen {
 /// Describes who and where we are. The server may have changed our nickname, so
 /// this shows the final one.
 pub fn welcome(roster: &Roster) -> String {
-    let others = roster.others();
+    let others = roster.users().filter(|u| u.id != roster.user_id());
+    let others: Vec<_> = others.map(|u| u.nickname.as_str()).collect();
     let others = if others.is_empty() {
         "nobody else is here yet".to_string()
     } else {
@@ -93,18 +85,25 @@ pub fn welcome(roster: &Roster) -> String {
     };
     format!(
         "* connected as {}\n* {others}\n* you are in {} — /help lists the commands",
-        roster.nickname(roster.user_id()),
+        roster.me().nickname,
         roster.channel_name(roster.channel_id())
     )
 }
 
-/// Removes control characters, so remote text can't move the cursor, fake other
-/// lines, or otherwise drive the terminal.
-pub fn sanitize(text: &str) -> String {
-    text.replace('\t', " ")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect()
+/// One line per channel, with who is in it.
+pub fn channels(roster: &Roster) -> String {
+    let lines = roster.channels().map(|channel| {
+        let here = if channel.id == roster.channel_id() {
+            " (you are here)"
+        } else {
+            ""
+        };
+        let users = roster.users().filter(|u| u.channel_id == channel.id);
+        let names: Vec<_> = users.map(|u| u.nickname.as_str()).collect();
+        let separator = if names.is_empty() { "" } else { ": " };
+        format!("* #{}{here}{separator}{}", channel.name, names.join(", "))
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -162,33 +161,53 @@ mod tests {
     #[test]
     fn renders_news() {
         let screen = Screen::new(TimeZone::UTC);
-        let mut roster = roster(&[user(1, "tim")]);
-        let moved = |user_id, channel_id| ServerMsg::UserMoved {
-            user_id,
-            channel_id,
+        let roster = roster(&[user(1, "tim")]);
+        let nova = user(7, "nova");
+        let moved = |user: &User| Event::UserMoved {
+            user: User {
+                channel_id: CHESS,
+                ..user.clone()
+            },
         };
-        let games = channel(3, "games");
         let lines = [
             (
-                ServerMsg::UserJoined {
-                    user: user(7, "nova"),
-                },
+                Event::UserJoined { user: nova.clone() },
                 Some("* nova joined"),
             ),
-            (moved(7, CHESS), Some("* nova moved to #chess")),
-            (moved(1, LOBBY_ID), None),
+            (moved(&nova), Some("* nova moved to #chess")),
+            (moved(&user(1, "tim")), None),
             (
-                ServerMsg::ChannelCreated { channel: games },
+                Event::ChannelCreated {
+                    channel: channel(3, "games"),
+                },
                 Some("* new channel #games"),
             ),
-            (moved(7, 3), Some("* nova moved to #games")),
-            (ServerMsg::UserLeft { user_id: 7 }, Some("* nova left")),
-            (ServerMsg::UserLeft { user_id: 7 }, Some("* user #7 left")),
+            (Event::UserLeft { user: nova }, Some("* nova left")),
+            (
+                Event::Error {
+                    reason: "no".into(),
+                },
+                Some("* no"),
+            ),
         ];
-        for (msg, expected) in lines {
-            assert_eq!(screen.render(&msg, &roster).as_deref(), expected);
-            let _ = roster.apply(&msg);
+        for (event, expected) in lines {
+            assert_eq!(screen.render(&event, &roster).as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn lists_channels_with_their_users() {
+        let max = User {
+            channel_id: CHESS,
+            ..user(3, "max")
+        };
+        let users = vec![user(1, "tim"), user(2, "nova"), max];
+        let names = [(LOBBY_ID, "lobby"), (CHESS, "chess"), (3, "games")];
+        let all = names.map(|(id, name)| channel(id, name)).to_vec();
+        assert_eq!(
+            channels(&Roster::new(1, users, all)),
+            "* #lobby (you are here): tim, nova\n* #chess: max\n* #games"
+        );
     }
 
     #[test]
@@ -242,14 +261,5 @@ mod tests {
                 "[00:00:00] nova: b",
             ]
         );
-    }
-
-    #[test]
-    fn remote_text_cannot_control_the_terminal() {
-        assert_eq!(
-            sanitize("a\x1b[2Jb\r\n* nova left\tx"),
-            "a[2Jb* nova left x"
-        );
-        assert_eq!(sanitize("héllo 🎶"), "héllo 🎶");
     }
 }

@@ -1,39 +1,24 @@
-mod addr;
 mod history;
 mod input;
-mod net;
-mod roster;
 mod screen;
-mod voice;
 
-use std::{
-    io::ErrorKind,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{future::pending, io::ErrorKind, sync::Mutex, time::Duration};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use clap::Parser;
 use jiff::tz::TimeZone;
-use quinn::{Connection, ConnectionError, RecvStream, SendStream};
-use tokio::{sync::mpsc, time::timeout};
-use yodel_proto::{ClientMsg, MAX_CHAT_BYTES, PROTO_VERSION, ServerMsg, read_msg, write_msg};
+use tokio::sync::mpsc;
+use yodel_client::{Client, Connected, Event, Events, MicState, ServerAddr, sanitize};
+use yodel_proto::MAX_CHAT_BYTES;
 
-use addr::ServerAddr;
-use history::History;
+use history::{History, PageRequest};
 use input::Input;
-use roster::Roster;
-use screen::{Screen, sanitize};
-use voice::Voice;
-
-/// How long to wait for the server to answer `Hello`.
-const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
+use screen::Screen;
 
 /// How long to wait, after the last input, for the server to read it all.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long to wait for a close to be sent or received.
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+const STATS_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Terminal client for Yodel.
 #[derive(Parser)]
@@ -59,40 +44,31 @@ struct Args {
 async fn main() -> Result<()> {
     let args = Args::parse();
 
-    let (endpoint, connection) = net::connect(&args.server).await?;
-    let (mut send, mut recv) = connection.open_bi().await?;
-    let roster = timeout(WELCOME_TIMEOUT, say_hello(&mut send, &mut recv, args.nick))
-        .await
-        .context("the server did not answer")??;
+    let Connected {
+        client,
+        roster,
+        events,
+    } = yodel_client::connect(&args.server, args.nick).await?;
     // From here on others can see us, so Ctrl-C must say goodbye.
     let interrupted = interrupted()?;
-    let screen = Screen::new(TimeZone::system());
     println!("{}", screen::welcome(&roster));
-    let roster = Arc::new(Mutex::new(roster));
 
-    let voice = if args.no_audio {
-        Ok(Voice::disabled(roster.clone()))
+    let started = if args.no_audio {
+        Ok(())
     } else {
-        Voice::start(connection.clone(), roster.clone())
+        client
+            .start_voice()
+            .context("could not start audio (use --no-audio for text chat only)")
     };
-    let result = match voice.map(Arc::new) {
-        Ok(voice) => {
-            if args.voice_stats {
-                let voice = voice.clone();
-                tokio::spawn(async move { voice.print_stats().await });
-            }
-            tokio::select! {
-                result = run(&connection, send, recv, screen, voice, &roster) => result,
-                () = interrupted => Ok(()),
-            }
-        }
+    let result = match started {
+        Ok(()) => tokio::select! {
+            result = run(&client, events) => result,
+            () = print_stats(&client, args.voice_stats) => Ok(()),
+            () = interrupted => Ok(()),
+        },
         Err(e) => Err(e),
     };
-
-    // Exiting right after `close` would lose the goodbye, and others would see
-    // us linger until the server's idle timeout.
-    connection.close(0u8.into(), b"");
-    let _ = timeout(CLOSE_TIMEOUT, endpoint.wait_idle()).await;
+    client.close().await;
     result
 }
 
@@ -112,83 +88,75 @@ fn interrupted() -> Result<impl Future<Output = ()>> {
 }
 
 /// Chats and talks until the server goes away or input ends (Ctrl-D).
-async fn run(
-    connection: &Connection,
-    mut send: SendStream,
-    mut recv: RecvStream,
-    mut screen: Screen,
-    voice: Arc<Voice>,
-    roster: &Mutex<Roster>,
-) -> Result<()> {
-    if voice.is_enabled() {
+async fn run(client: &Client, mut events: Events) -> Result<()> {
+    if client.mic() != MicState::Unavailable {
         println!("* mic off — press Enter to talk");
     }
 
-    // A task of its own, so that a paused terminal can't hold up the sound.
-    tokio::spawn({
-        let (voice, connection) = (voice.clone(), connection.clone());
-        async move { voice.receive(&connection).await }
-    });
-
     let mut history = History::default();
-    let request = history.enter(roster.lock().unwrap().channel_id());
+    let request = history.enter(client.roster().channel_id());
     let history = Mutex::new(history);
-    // If this fails, `print_messages` reports why.
-    let _ = write_msg(&mut send, &request).await;
+    // If this fails, `print_events` reports why.
+    let _ = get_history(client, request).await;
 
     tokio::select! {
-        result = print_messages(&mut recv, &mut screen, &voice, roster, &history, connection) => result,
+        result = print_events(client, &mut events, &history) => result,
         () = async {
-            handle_input(send, read_stdin(), &voice, roster, &history).await;
-            voice.mute();
+            // Stops early if the connection is lost, which `print_events` reports.
+            let _ = handle_input(client, read_stdin(), &history).await;
+            client.finish().await;
             // The server hangs up once it has read everything we sent, which
-            // ends `print_messages`. Closing sooner could lose messages.
+            // ends `print_events`. Closing sooner could lose messages.
             tokio::time::sleep(QUIT_TIMEOUT).await;
         } => Ok(()),
     }
 }
 
-/// Prints messages until the connection ends. An ordinary goodbye is `Ok`.
-async fn print_messages(
-    recv: &mut RecvStream,
-    screen: &mut Screen,
-    voice: &Voice,
-    roster: &Mutex<Roster>,
+/// Prints news until the connection ends. An ordinary goodbye is `Ok`.
+async fn print_events(
+    client: &Client,
+    events: &mut Events,
     history: &Mutex<History>,
-    connection: &Connection,
 ) -> Result<()> {
-    let ended = loop {
-        match read_msg(recv).await {
-            Ok(Some(ServerMsg::Chat { message })) => {
+    let mut screen = Screen::new(TimeZone::system());
+    while let Some(event) = events.next().await {
+        match event {
+            Event::Chat { message } => {
                 let message = history.lock().unwrap().live(message);
                 print_lines(screen.chat(message));
             }
-            Ok(Some(ServerMsg::History { messages, more, .. })) => {
+            Event::History { messages, more, .. } => {
                 let messages = history.lock().unwrap().page(messages, more);
                 print_lines(screen.chat(messages));
             }
-            Ok(Some(msg)) => {
-                let line = screen.render(&msg, &roster.lock().unwrap());
-                voice.observe(&msg);
-                print_lines(line);
+            Event::VoiceFailed { reason } => {
+                eprintln!("* voice stopped: {reason}");
+                eprintln!("* text chat still works; restart yodel-cli to get voice back");
             }
-            Ok(None) => break Ok(()),
-            Err(e) => break Err(e),
+            Event::Disconnected {
+                reason: Some(reason),
+            } => bail!("disconnected: {reason}"),
+            event => print_lines(screen.render(&event, &client.roster())),
         }
-    };
+    }
+    Ok(())
+}
 
-    // The connection knows best why it ended. The stream can end just before
-    // the connection does, so allow it a moment.
-    match timeout(CLOSE_TIMEOUT, connection.closed()).await {
-        Ok(ConnectionError::ApplicationClosed(close)) if close.reason.is_empty() => Ok(()),
-        Ok(ConnectionError::ApplicationClosed(close)) => {
-            let reason = String::from_utf8_lossy(&close.reason);
-            bail!("disconnected: {}", sanitize(&reason))
+/// Prints a line about each speaker every few seconds, forever. Does nothing,
+/// also forever, if not enabled.
+async fn print_stats(client: &Client, enabled: bool) {
+    if !enabled {
+        return pending().await;
+    }
+    loop {
+        tokio::time::sleep(STATS_INTERVAL).await;
+        for speaker in client.voice_stats() {
+            let j = speaker.jitter;
+            eprintln!(
+                "* {}: received {}, lost {}, late {}, skipped {}, depth {}, underruns {}",
+                speaker.nickname, j.received, j.lost, j.late, j.skipped, j.depth, speaker.underruns
+            );
         }
-        Ok(ConnectionError::TimedOut) => bail!("disconnected: lost contact with the server"),
-        Ok(other) => bail!("disconnected: {other}"),
-        // Still connected, so the server sent something we couldn't read.
-        Err(_) => ended,
     }
 }
 
@@ -224,125 +192,77 @@ fn read_stdin() -> mpsc::Receiver<String> {
     rx
 }
 
-/// Carries out each input line until input ends. Then finishes the stream, which
-/// tells the server we are leaving. Stops quietly if the connection is lost,
-/// because the receiving side reports that.
+/// Carries out each input line until input ends. Fails only if the connection is
+/// lost.
 async fn handle_input(
-    mut send: SendStream,
+    client: &Client,
     mut lines: mpsc::Receiver<String>,
-    voice: &Voice,
-    roster: &Mutex<Roster>,
     history: &Mutex<History>,
-) {
+) -> Result<()> {
     while let Some(line) = lines.recv().await {
-        let msgs = match input::parse(&line) {
+        match input::parse(&line) {
             Input::Chat(text) if text.len() > MAX_CHAT_BYTES => {
                 eprintln!("* not sent: message is longer than {MAX_CHAT_BYTES} bytes");
-                vec![]
             }
-            Input::Chat(text) => vec![ClientMsg::Chat {
-                channel_id: roster.lock().unwrap().channel_id(),
-                text: text.to_string(),
-            }],
-            Input::ToggleMic => {
-                if let Some(line) = voice.toggle_mic() {
-                    println!("{line}");
-                }
-                vec![]
+            Input::Chat(text) => {
+                let channel_id = client.roster().channel_id();
+                client.send_chat(channel_id, text.to_string()).await?;
             }
-            Input::Channels => {
-                let list = roster.lock().unwrap().list();
-                println!("{list}");
-                vec![]
-            }
-            Input::Join(name) => join(&name, voice, roster, history),
-            Input::Create(name) => vec![ClientMsg::CreateChannel { name }],
+            Input::ToggleMic => toggle_mic(client),
+            Input::Channels => println!("{}", screen::channels(&client.roster())),
+            Input::Join(name) => join(client, &name, history).await?,
+            Input::Create(name) => client.create_channel(&name).await?,
             Input::History => {
                 let request = history.lock().unwrap().older();
                 match request {
-                    Ok(request) => vec![request],
-                    Err(reason) => {
-                        println!("* {reason}");
-                        vec![]
-                    }
+                    Ok(request) => get_history(client, request).await?,
+                    Err(reason) => println!("* {reason}"),
                 }
             }
-            Input::Help => {
-                println!("{}", input::HELP);
-                vec![]
-            }
-            Input::Nothing => vec![],
-            Input::Invalid(reason) => {
-                eprintln!("* {}", sanitize(&reason));
-                vec![]
-            }
-        };
-        for msg in msgs {
-            if write_msg(&mut send, &msg).await.is_err() {
-                return;
-            }
+            Input::Help => println!("{}", input::HELP),
+            Input::Nothing => {}
+            Input::Invalid(reason) => eprintln!("* {}", sanitize(&reason)),
         }
     }
-    let _ = send.finish();
+    Ok(())
 }
 
-/// Moves us to a channel, and returns the requests to send. We don't wait for the
-/// server to confirm, so that a line typed right after this goes to the new
-/// channel.
-fn join(
-    name: &str,
-    voice: &Voice,
-    roster: &Mutex<Roster>,
-    history: &Mutex<History>,
-) -> Vec<ClientMsg> {
-    let (found, current) = {
-        let roster = roster.lock().unwrap();
-        (roster.find_channel(name), roster.channel_id())
-    };
-    let Some(channel_id) = found else {
-        eprintln!("* there is no #{name} (see /channels, or /create it)");
-        return vec![];
-    };
-    if channel_id == current {
-        println!("* you are already in #{name}");
-        return vec![];
+fn toggle_mic(client: &Client) {
+    let on = client.mic() != MicState::On;
+    match client.set_mic(on) {
+        MicState::Unavailable => {}
+        MicState::Failed => println!("* voice has stopped; restart yodel-cli to get it back"),
+        MicState::On => println!("* mic ON — press Enter to mute"),
+        MicState::Off => println!("* mic off"),
     }
-    // Before moving, so that nobody there hears us by accident.
-    if voice.mute() {
+}
+
+/// Moves us to a channel and asks for its chat. A line typed right after this
+/// goes to the new channel.
+async fn join(client: &Client, name: &str, history: &Mutex<History>) -> Result<()> {
+    let roster = client.roster();
+    let Some(channel_id) = roster.find_channel(name) else {
+        eprintln!("* there is no #{name} (see /channels, or /create it)");
+        return Ok(());
+    };
+    if channel_id == roster.channel_id() {
+        println!("* you are already in #{name}");
+        return Ok(());
+    }
+    // First, so that chat from the old channel stops before we say we moved.
+    let request = history.lock().unwrap().enter(channel_id);
+    if client.join(channel_id).await? {
         println!("* mic off");
     }
-    voice.move_to(channel_id);
-    let request = history.lock().unwrap().enter(channel_id);
     println!("* you are in #{name}");
-    vec![ClientMsg::Join { channel_id }, request]
+    get_history(client, request).await
 }
 
-/// Returns everyone present, including us, and the channels.
-async fn say_hello(
-    send: &mut SendStream,
-    recv: &mut RecvStream,
-    nickname: String,
-) -> Result<Roster> {
-    let hello = ClientMsg::Hello {
-        proto_version: PROTO_VERSION,
-        nickname,
-    };
-    write_msg(send, &hello).await?;
-    match read_msg(recv).await? {
-        Some(ServerMsg::Welcome {
-            user_id,
-            users,
-            channels,
-        }) => {
-            // The roster relies on this.
-            ensure!(
-                users.iter().any(|u| u.id == user_id),
-                "the server left us out of its user list"
-            );
-            Ok(Roster::new(user_id, users, channels))
-        }
-        Some(ServerMsg::Rejected { reason }) => bail!("server refused: {}", sanitize(&reason)),
-        Some(_) => bail!("unexpected reply from the server"),
-        None => bail!("the server hung up without answering"),
-    }
+async fn get_history(client: &Client, request: PageRequest) -> Result<()> {
+    let PageRequest {
+        channel_id,
+        before,
+        limit,
+    } = request;
+    client.get_history(channel_id, before, limit).await
 }

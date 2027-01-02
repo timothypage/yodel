@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::Result;
 use clap::Parser;
-use yodel_audio::{AudioEngine, Encoder, FRAME_SAMPLES};
+use yodel_audio::{AudioEngine, Encoder, FRAME_SAMPLES, Source};
 
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -29,6 +29,7 @@ struct Args {
 
 enum Event {
     Frame(yodel_audio::EncodedFrame),
+    Talking(Source, bool),
     Failed(anyhow::Error),
 }
 
@@ -37,9 +38,10 @@ fn main() -> Result<()> {
     let silence = Encoder::new()?.encode(&[0.0; FRAME_SAMPLES])?;
 
     let (frames, events) = mpsc::channel();
-    let errors = frames.clone();
+    let (talking, errors) = (frames.clone(), frames.clone());
     let engine = AudioEngine::start(
         move |frame| drop(frames.send(Event::Frame(frame))),
+        move |source, on| drop(talking.send(Event::Talking(source, on))),
         move |e| drop(errors.send(Event::Failed(e))),
     )?;
     engine.set_transmitting(true);
@@ -61,6 +63,11 @@ fn main() -> Result<()> {
                     engine.receive(0, frame);
                 }
             }
+            // What comes back is the same a moment later.
+            Ok(Event::Talking(Source::Microphone, on)) => {
+                println!("{}", if on { "● talking" } else { "○ quiet" });
+            }
+            Ok(Event::Talking(Source::Speaker(_), _)) => {}
             Ok(Event::Failed(e)) => return Err(e),
             Err(_) => {} // nothing captured for a while
         }
